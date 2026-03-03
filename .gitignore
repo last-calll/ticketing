@@ -5,3 +5,16 @@ backend/__pycache__/
 backend/*.py[cod]
 # Ignore local environment variables (passwords/keys)
 backend/.env
+# Ignore the massive library folder (installed via npm)
+frontend/node_modules/
+# Ignore the build output (the compiled website)
+frontend/dist/
+frontend/.next/
+# Ignore local frontend settings
+frontend/.env.local
+# Ignore Windows-specific thumbnail files
+Thumbs.db
+# Ignore Mac-specific hidden files
+.DS_Store
+# Ignore VS Code settings
+.vscode/
