@@ -5,8 +5,8 @@ from pydantic import BaseModel
 
 app = FastAPI()
 
-origins=[
-    "http://localhost:5173" # change to whatever port the frontend is running on
+origins = [
+    "http://localhost:5173"  # change to whatever port the frontend is running on
 ]
 
 app.add_middleware(
@@ -17,23 +17,27 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 # This defines what data we expect from the driver
 class Ticket(BaseModel):
     driver_name: str
     vehicle_id: str
     issue: str
 
+
 # Local storage for testing (this resets when you restart the server)
 tickets_db = []
+
 
 @app.get("/tickets")
 def get_tickets():
     return tickets_db
 
+
 @app.post("/create-ticket")
 def create_ticket(ticket: Ticket):
     tickets_db.append(ticket.dict())
-    print(f"New Ticket: {ticket}") # See it in your terminal
+    print(f"New Ticket: {ticket}")  # See it in your terminal
     return {"message": "Ticket logged successfully!", "data": ticket}
 
 
