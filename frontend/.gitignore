@@ -1,24 +1,48 @@
-# Logs
-logs
-*.log
+# --- Dependencies ---
+node_modules/
+.pnp
+.pnp.js
+
+# --- Testing ---
+coverage/
+
+# --- Production Build ---
+dist/
+dist-ssr/
+*.local
+
+# --- Vite/Frontend Specifics ---
+.vite/
+.eslintcache
+.stylelintcache
+
+# --- Environment Variables ---
+# Only commit .env.example, never the actual secrets
+.env
+.env.development.local
+.env.test.local
+.env.production.local
+.env.local
+
+# --- Logs ---
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
-*.local
-
-# Editor directories and files
+# --- Editor / OS ---
 .vscode/*
 !.vscode/extensions.json
-.idea
-.DS_Store
+!.vscode/settings.json
+.idea/
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
+.DS_Store
+Thumbs.db
+
+# --- Docker Specifics ---
+# Ignore local docker data if you ever map volumes to folders
+.docker-data/
