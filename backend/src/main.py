@@ -1,12 +1,19 @@
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from sqlalchemy.orm import Session
+from src.database import engine, Base, get_db
+from src.models.ticket import Ticket as TicketModel
+from src.models.user import User as UserModel
+from src.schemas.ticket import TicketCreate, Ticket as TicketSchema
+
+Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
 
+# CORS settings
 origins = [
-    "http://localhost:5173"  # change to whatever port the frontend is running on
+    "http://localhost:5173"
 ]
 
 app.add_middleware(
@@ -18,28 +25,33 @@ app.add_middleware(
 )
 
 
-# This defines what data we expect from the driver
-class Ticket(BaseModel):
-    driver_name: str
-    vehicle_id: str
-    issue: str
+@app.get("/")
+def root():
+    return {"message": "API is running and connected to DB"}
 
 
-# Local storage for testing (this resets when you restart the server)
-tickets_db = []
-
-
-@app.get("/tickets")
-def get_tickets():
-    return tickets_db
-
-
+# 5. POST route to save to the real Database
 @app.post("/create-ticket")
-def create_ticket(ticket: Ticket):
-    tickets_db.append(ticket.dict())
-    print(f"New Ticket: {ticket}")  # See it in your terminal
-    return {"message": "Ticket logged successfully!", "data": ticket}
+def create_ticket(ticket_data: TicketCreate, db: Session = Depends(get_db)):
+    # Create the database object
+    new_ticket = TicketModel(
+        driver_name=ticket_data.driver_name,
+        vehicle_id=ticket_data.vehicle_id,
+        issue=ticket_data.issue
+    )
+
+    # Save to PostgreSQL
+    db.add(new_ticket)
+    db.commit()
+    db.refresh(new_ticket)
+
+    return {
+        "message": "Ticket saved to Database!",
+        "id": new_ticket.id,
+        "driver": new_ticket.driver_name
+    }
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    # Note: we use "src.main:app" so the reloader works inside Docker
+    uvicorn.run("src.main:app", host="0.0.0.0", port=8000, reload=True)
