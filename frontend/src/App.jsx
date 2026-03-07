@@ -1,108 +1,157 @@
 import { useState, useEffect } from 'react';
-import api from './api'; // Import the axios instance
+import api from './api';
 import './App.css';
 
 function App() {
-  // State for the form inputs
+  const [categories, setCategories] = useState([]);
+  const [tickets, setTickets] = useState([]);
   const [formData, setFormData] = useState({
-    driver_name: '',
+    title: '',
+    description: '',
     vehicle_id: '',
-    issue: ''
+    category_id: 1,
+    priority: 'MEDIUM',
+    creator_id: 1
   });
 
-  // State to store the list of tickets (for the operator view)
-  const [tickets, setTickets] = useState([]);
-
-  // Function to fetch all tickets from the backend
-  const fetchTickets = async () => {
-    try {
-      const response = await api.get('/tickets');
-      setTickets(response.data);
-    } catch (error) {
-      console.error("Error fetching tickets:", error);
-    }
-  };
-
-  // Fetch tickets when the component first loads
   useEffect(() => {
-    fetchTickets();
+    const fetchData = async () => {
+      try {
+        const [catRes, tickRes] = await Promise.all([
+          api.get('/categories'),
+          api.get('/tickets')
+        ]);
+        setCategories(catRes.data);
+        setTickets(tickRes.data);
+
+        if (catRes.data.length > 0) {
+          setFormData(prev => ({ ...prev, category_id: catRes.data[0].id }));
+        }
+      } catch (err) {
+        console.error("Initialization error:", err);
+      }
+    };
+    fetchData();
   }, []);
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    const finalValue = (name === 'category_id' || name === 'creator_id')
+      ? parseInt(value, 10)
+      : value;
+
+    setFormData(prev => ({ ...prev, [name]: finalValue }));
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
     try {
-      // Using your Axios instance to POST data
       const response = await api.post('/create-ticket', formData);
-      
-      alert(response.data.message);
-      
-      // Reset form and refresh the list
-      setFormData({ driver_name: '', vehicle_id: '', issue: '' });
-      fetchTickets(); 
-    } catch (error) {
-      console.error("Error sending ticket:", error);
-      alert("Failed to send ticket. Is the backend running?");
+      alert("Ticket Sent Successfully! ID: " + response.data.id);
+
+      setFormData(prev => ({
+        ...prev,
+        title: '',
+        description: '',
+        vehicle_id: ''
+      }));
+
+      const res = await api.get('/tickets');
+      setTickets(res.data);
+    } catch (err) {
+      const errorData = err.response?.data?.detail;
+      console.error("Submission Error Details:", errorData);
+      alert("Error: " + JSON.stringify(errorData || "Check your console"));
     }
   };
 
   return (
-    <div className="App">
-      <header style={{ padding: '20px', backgroundColor: '#282c34', color: 'white', marginBottom: '20px' }}>
+    <div className="container">
+      <header className="app-header">
         <h1>Logistics Driver Support</h1>
       </header>
 
-      <main style={{ maxWidth: '600px', margin: '0 auto', padding: '0 20px' }}>
-        {/* DRIVER SECTION */}
-        <section style={{ marginBottom: '40px', border: '1px solid #ddd', padding: '20px', borderRadius: '8px' }}>
-          <h2>Submit New Ticket</h2>
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-            <input 
-              type="text"
-              placeholder="Driver Name" 
-              required
-              value={formData.driver_name}
-              onChange={(e) => setFormData({...formData, driver_name: e.target.value})} 
-            />
-            <input 
-              type="text"
-              placeholder="Vehicle ID (e.g., TRUCK-01)" 
-              required
-              value={formData.vehicle_id}
-              onChange={(e) => setFormData({...formData, vehicle_id: e.target.value})} 
-            />
-            <textarea 
-              placeholder="Describe the problem..." 
-              required
-              rows="4"
-              value={formData.issue}
-              onChange={(e) => setFormData({...formData, issue: e.target.value})} 
-            />
-            <button type="submit" style={{ padding: '10px', cursor: 'pointer', backgroundColor: '#007bff', color: 'white', border: 'none', borderRadius: '4px' }}>
-              Send to Dispatch
-            </button>
-          </form>
-        </section>
+      <section className="card">
+        <h2>Submit New Ticket</h2>
+        <form onSubmit={handleSubmit} className="ticket-form">
+          <input
+            name="title"
+            placeholder="Issue Title (e.g., Engine Overheating)"
+            value={formData.title}
+            onChange={handleChange}
+            required
+          />
 
-        <hr />
+          <input
+            name="vehicle_id"
+            placeholder="Vehicle ID (e.g. TRUCK-05)"
+            value={formData.vehicle_id}
+            onChange={handleChange}
+            required
+          />
 
-        {/* OPERATOR SECTION (The List) */}
-        <section style={{ marginTop: '40px' }}>
-          <h2>Active Tickets (Operator View)</h2>
-          {tickets.length === 0 ? (
-            <p>No issues reported yet.</p>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {tickets.map((t, index) => (
-                <div key={index} style={{ textAlign: 'left', padding: '15px', borderLeft: '5px solid #007bff', backgroundColor: '#f9f9f9', borderRadius: '4px' }}>
-                  <strong>{t.vehicle_id}</strong> - {t.driver_name}
-                  <p style={{ margin: '5px 0 0' }}>{t.issue}</p>
-                </div>
-              ))}
+          <div className="row">
+            <div className="field-group">
+              <label>Category</label>
+              <select name="category_id" value={formData.category_id} onChange={handleChange}>
+                {categories.map(c => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
             </div>
-          )}
-        </section>
-      </main>
+
+            <div className="field-group">
+              <label>Priority</label>
+              <select name="priority" value={formData.priority} onChange={handleChange}>
+                <option value="LOW">Low</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="HIGH">High</option>
+                <option value="URGENT">Urgent</option>
+              </select>
+            </div>
+          </div>
+
+          <textarea
+            name="description"
+            placeholder="Provide specific details about the issue..."
+            value={formData.description}
+            onChange={handleChange}
+            required
+          />
+
+          <button type="submit" className="btn-primary">Send to Dispatch</button>
+        </form>
+      </section>
+
+      <section className="list-section">
+        <h2 style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
+          Recent Tickets ({tickets.length})
+        </h2>
+        <div className="ticket-list">
+          {[...tickets].reverse().map(t => {
+            // Assign a class for the colored side-border based on priority
+            const priorityClass =
+              (t.priority === 'HIGH' || t.priority === 'URGENT') ? 'high-priority' :
+              (t.priority === 'MEDIUM') ? 'med-priority' : 'low-priority';
+
+            return (
+              <div key={t.id} className={`ticket-item ${priorityClass}`}>
+                <div className="ticket-header">
+                  <span className="ticket-title">{t.title}</span>
+                  <span className="badge">{t.status}</span>
+                </div>
+                <p className="ticket-meta">
+                  <strong>Vehicle:</strong> {t.vehicle_id} | <strong>Priority:</strong> {t.priority}
+                </p>
+                <p className="ticket-desc">{t.description}</p>
+                <small className="ticket-date">
+                  Submitted: {new Date(t.created_at).toLocaleString()}
+                </small>
+              </div>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }
