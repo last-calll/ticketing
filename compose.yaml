@@ -12,6 +12,11 @@ services:
       - postgres_data:/var/lib/postgresql/data
     networks:
       - app-network
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U user -d ticketing" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
   backend:
     build:
       context: ./backend
@@ -28,6 +33,9 @@ services:
       - /app/.venv
     networks:
       - app-network
+    depends_on:
+      db:
+        condition: service_healthy
   pgadmin:
     image: dpage/pgadmin4
     environment:
