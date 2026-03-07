@@ -1,4 +1,22 @@
-from .ticket import Ticket
+from src.database import Base
+from .types import UserRole, TicketStatus, Priority, ResolutionType
 from .user import User
+from .category import Category
+from .ticket import Ticket
+from .attachment import Attachment
+from .history import TicketHistory
+from .comment import Comment
 
-__all__ = ["Ticket", "User"]
+__all__ = [
+    "Base",
+    "User",
+    "Category",
+    "Ticket",
+    "Attachment",
+    "TicketHistory",
+    "Comment",
+    "UserRole",
+    "TicketStatus",
+    "Priority",
+    "ResolutionType",
+]
