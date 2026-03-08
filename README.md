@@ -22,8 +22,26 @@ Once the build is complete and the containers are running:
 - **Frontend:** [http://localhost:5173](http://localhost:5173)
 - **Backend API:** [http://localhost:8000](http://localhost:8000)
 - **Interactive API Docs:** [http://localhost:8000/docs](http://localhost:8000/docs)
+ 
+## 3. Database Management
+### Initial Setup (Seeding)
+Run this to create categories and the initial admin user:
 
-## 3. Development Workflow
+```bash
+docker compose exec backend python -m src.seed
+```
+### Accessing the Database (pgAdmin)
+1. Open pgAdmin, right-click Servers > Register > Server...
+2. General Tab: put any name.
+3. Connection Tab:
+    - **Host:** db
+    - **Port:** 5432
+    - **Database:** ticketing_db
+    - **Username:** user
+    - **Password:** password
+5. Click Save.
+
+## 4. Development Workflow
 
 ### Hot Reloading
 
