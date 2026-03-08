@@ -1,6 +1,7 @@
 from .ticket import (
     Ticket,
     TicketCreate,
+    TicketStatusUpdate,
     CommentSchema,
     HistorySchema,
     AttachmentSchema
@@ -11,6 +12,7 @@ from .category import Category
 __all__ = [
     "Ticket",
     "TicketCreate",
+    "TicketStatusUpdate",
     "CommentSchema",
     "HistorySchema",
     "AttachmentSchema",

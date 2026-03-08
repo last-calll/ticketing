@@ -37,6 +37,10 @@ class TicketCreate(BaseModel):
     priority: Priority = Priority.MEDIUM
     creator_id: int
 
+class TicketStatusUpdate(BaseModel):
+    new_status: TicketStatus
+    changed_by_id: int
+
 # --- Output Schema ---
 class Ticket(BaseModel):
     id: int
