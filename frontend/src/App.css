@@ -1,66 +1,167 @@
-/* App.css */
-:root {
+﻿:root {
   --primary: #2563eb;
   --primary-hover: #1d4ed8;
-  --bg-gray: #f8fafc;
+  --bg-gray: #f3f6fb;
   --border: #e2e8f0;
   --text-main: #1e293b;
   --white: #ffffff;
+  --danger: #ef4444;
+  --danger-hover: #dc2626;
+  --success: #10b981;
+  --warning: #f59e0b;
 }
 
 body {
   background-color: var(--bg-gray);
   color: var(--text-main);
-  font-family: 'Inter', -apple-system, sans-serif;
+  font-family: 'Segoe UI', Tahoma, sans-serif;
   margin: 0;
+  line-height: 1.5;
+}
+
+.container {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 1rem 1.5rem 4rem;
 }
 
 .app-header {
   background: var(--white);
-  border-bottom: 1px solid var(--border);
-  padding: 1.5rem;
-  text-align: center;
-  margin-bottom: 2rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 1.25rem 1.5rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+  box-shadow: 0 8px 20px rgb(15 23 42 / 0.06);
 }
 
 .app-header h1 {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: 1.75rem;
+  font-weight: 800;
   color: var(--primary);
 }
 
-.container {
-  max-width: 900px;
-  margin: 0 auto;
-  padding: 0 1rem 4rem;
+.subtitle {
+  margin: 0.35rem 0 0;
+  color: #475569;
+  font-size: 0.95rem;
+}
+
+.role-switcher {
   display: flex;
-  flex-direction: column;
-  align-items: center; /* This centers the children */
+  gap: 0.5rem;
+  background: #f1f5f9;
+  padding: 0.25rem;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.role-switcher button {
+  padding: 0.55rem 1.2rem;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 9999px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  transition: all 0.2s ease;
+  color: #64748b;
+}
+
+.role-switcher button.active {
+  background: var(--white);
+  color: var(--primary);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+}
+
+.dashboard {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 1.25rem;
+  margin-bottom: 1.5rem;
 }
 
 .card {
   background: var(--white);
-  width: 100%;
-  max-width: 600px;
-  padding: 2rem;
+  padding: 1.5rem;
   border-radius: 12px;
-  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1);
-  margin-bottom: 3rem;
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 12px rgb(15 23 42 / 0.05);
+}
+
+.card h2 {
+  margin-top: 0;
+  margin-bottom: 1rem;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.side-card .hint {
+  color: #64748b;
+  font-size: 0.9rem;
+}
+
+.operator-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  grid-column: 1 / -1;
+}
+
+.metric {
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem 1.1rem;
+}
+
+.metric-label {
+  margin: 0;
+  color: #64748b;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.metric-value {
+  margin: 0.2rem 0 0;
+  color: #0f172a;
+  font-size: 1.8rem;
+  font-weight: 800;
 }
 
 .ticket-form {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 1rem;
 }
 
-input, select, textarea {
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.field-group label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+input,
+select,
+textarea {
   padding: 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 1rem;
   width: 100%;
   box-sizing: border-box;
+  background-color: #fcfdfe;
 }
 
 textarea {
@@ -68,30 +169,39 @@ textarea {
   resize: vertical;
 }
 
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 2px solid #bfdbfe;
+  border-color: var(--primary);
+}
+
 .row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
 }
 
 .btn-primary {
   background: var(--primary);
   color: white;
   border: none;
-  padding: 1rem;
-  border-radius: 6px;
-  font-weight: 600;
+  padding: 0.9rem;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 1rem;
   cursor: pointer;
-  transition: background 0.2s;
+  transition: all 0.2s;
 }
 
 .btn-primary:hover {
   background: var(--primary-hover);
 }
 
-/* --- List Section --- */
-.list-section {
-  width: 100%;
+.list-title {
+  margin: 0 0 1rem;
+  font-size: 1.2rem;
+  color: #334155;
 }
 
 .ticket-list {
@@ -101,33 +211,152 @@ textarea {
 
 .ticket-item {
   background: var(--white);
-  padding: 1.25rem;
-  border-radius: 8px;
-  border-left: 4px solid var(--border);
+  padding: 1.2rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-left: 5px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.65rem;
 }
 
-.ticket-item.high-priority { border-left-color: #ef4444; }
-.ticket-item.med-priority { border-left-color: #f59e0b; }
-.ticket-item.low-priority { border-left-color: #10b981; }
+.ticket-item.high-priority {
+  border-left-color: var(--danger);
+}
+
+.ticket-item.med-priority {
+  border-left-color: var(--warning);
+}
+
+.ticket-item.low-priority {
+  border-left-color: var(--success);
+}
 
 .ticket-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
+  gap: 0.75rem;
 }
 
 .ticket-title {
   font-weight: 700;
   font-size: 1.1rem;
+  color: var(--text-main);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
 }
 
 .badge {
-  font-size: 0.75rem;
-  padding: 0.25rem 0.6rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.25rem 0.7rem;
   border-radius: 9999px;
   background: #f1f5f9;
-  text-transform: uppercase;
+  color: #475569;
+  letter-spacing: 0.05em;
+}
+
+.btn-delete {
+  background: #fee2e2;
+  color: var(--danger);
+  border: none;
+  border-radius: 6px;
+  padding: 0.42rem 0.6rem;
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.btn-delete:hover {
+  background: var(--danger-hover);
+  color: white;
+}
+
+.ticket-meta {
+  font-size: 0.875rem;
+  color: #64748b;
+  margin: 0;
+}
+
+.ticket-desc {
+  margin: 0;
+  font-size: 0.95rem;
+  color: #334155;
+}
+
+.ticket-date {
+  font-size: 0.75rem;
+  color: #94a3b8;
+}
+
+.status-row {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.status-row select {
+  max-width: 190px;
+}
+
+.btn-status {
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-status:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+@media (max-width: 900px) {
+  .dashboard {
+    grid-template-columns: 1fr;
+  }
+
+  .operator-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .app-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 600px) {
+  .container {
+    padding: 0.75rem 1rem 3rem;
+  }
+
+  .row {
+    grid-template-columns: 1fr;
+  }
+
+  .role-switcher {
+    width: 100%;
+  }
+
+  .role-switcher button {
+    width: 100%;
+  }
+
+  .status-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .status-row select {
+    max-width: none;
+  }
 }
