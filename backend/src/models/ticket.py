@@ -2,7 +2,7 @@ from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, Enum
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from src.database import Base
-from src.models.types import TicketStatus, Priority, ResolutionType
+from src.models.types import TicketStatus, ResolutionType
 
 
 class Ticket(Base):
@@ -17,7 +17,7 @@ class Ticket(Base):
 
     # Status and Priority with Indexing for dashboard performance
     status = Column(Enum(TicketStatus), default=TicketStatus.OPEN, index=True)
-    priority = Column(Enum(Priority), default=Priority.MEDIUM, index=True)
+    priority = Column(String, default="MEDIUM", index=True)
 
     # Relationships to Category and Users
     category_id = Column(Integer, ForeignKey("categories.id"))
@@ -28,6 +28,7 @@ class Ticket(Base):
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     resolved_at = Column(DateTime, nullable=True)
+    deleted_at = Column(DateTime, nullable=True, index=True)
 
     resolution_type = Column(Enum(ResolutionType), nullable=True)
     resolution_notes = Column(Text, nullable=True)

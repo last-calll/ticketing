@@ -4,19 +4,55 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session, joinedload
 from typing import List
 import json
+from datetime import datetime
 
 from src.database import engine, get_db
-from src.models import Base, Ticket, Category, TicketHistory
+from src.models import Base, Ticket, Category, TicketHistory, PriorityLevel
 from src.schemas import (
     TicketCreate,
     Ticket as TicketSchema,
     Category as CategorySchema,
+    PriorityLevel as PriorityLevelSchema,
     TicketStatusUpdate,
 )
 from src.models.types import TicketStatus
 
 # Create tables immediately on start
 Base.metadata.create_all(bind=engine)
+
+def _ensure_schema():
+    """Non-destructive schema tweaks for dev environments (no migrations yet)."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(engine)
+    table_names = set(inspector.get_table_names())
+
+    # `tickets.deleted_at` (soft-delete)
+    if "tickets" in table_names:
+        cols = {c["name"] for c in inspector.get_columns("tickets")}
+        if "deleted_at" not in cols:
+            col_type = "DATETIME" if engine.dialect.name == "sqlite" else "TIMESTAMP"
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE tickets ADD COLUMN deleted_at {col_type}"))
+
+
+_ensure_schema()
+
+def _ensure_seed_data():
+    from src.database import SessionLocal
+
+    with SessionLocal() as db:
+        if db.query(PriorityLevel).count() == 0:
+            db.add_all([
+                PriorityLevel(code="LOW", label="Low", sort_order=10),
+                PriorityLevel(code="MEDIUM", label="Medium", sort_order=20),
+                PriorityLevel(code="HIGH", label="High", sort_order=30),
+                PriorityLevel(code="URGENT", label="Urgent", sort_order=40),
+            ])
+            db.commit()
+
+
+_ensure_seed_data()
 
 app = FastAPI(title="Logistics Ticketing")
 
@@ -35,18 +71,36 @@ def root():
 # --- 1. TICKETS ---
 @app.get("/tickets", response_model=List[TicketSchema])
 def get_tickets(db: Session = Depends(get_db)):
-    return db.query(Ticket).options(joinedload(Ticket.history)).all()
+    return (
+        db.query(Ticket)
+        .options(joinedload(Ticket.history))
+        .filter(Ticket.deleted_at.is_(None))
+        .all()
+    )
+
+
+@app.get("/priorities", response_model=List[PriorityLevelSchema])
+def get_priorities(db: Session = Depends(get_db)):
+    return db.query(PriorityLevel).order_by(PriorityLevel.sort_order.asc(), PriorityLevel.id.asc()).all()
 
 @app.post("/create-ticket")
 def create_ticket(data: TicketCreate, db: Session = Depends(get_db)):
     try:
+        priority = (
+            db.query(PriorityLevel)
+            .filter(PriorityLevel.code == data.priority)
+            .first()
+        )
+        if not priority:
+            raise HTTPException(status_code=400, detail="Invalid priority")
+
         new_ticket = Ticket(
             title=data.title,
             description=data.description,
             vehicle_id=data.vehicle_id,
             category_id=data.category_id,
             creator_id=data.creator_id,
-            priority=data.priority,
+            priority=priority.code,
             status=TicketStatus.OPEN
         )
         db.add(new_ticket)
@@ -58,7 +112,7 @@ def create_ticket(data: TicketCreate, db: Session = Depends(get_db)):
             "ticket_title": new_ticket.title,
             "vehicle_id": new_ticket.vehicle_id,
             "category_id": new_ticket.category_id,
-            "priority": new_ticket.priority.value,
+            "priority": new_ticket.priority,
             "old_status": None,
             "new_status": TicketStatus.OPEN.value,
         }
@@ -85,7 +139,7 @@ def update_ticket_status(ticket_id: int, data: TicketStatusUpdate, db: Session =
     ticket = (
         db.query(Ticket)
         .options(joinedload(Ticket.category))
-        .filter(Ticket.id == ticket_id)
+        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
         .first()
     )
     if not ticket:
@@ -106,7 +160,7 @@ def update_ticket_status(ticket_id: int, data: TicketStatusUpdate, db: Session =
             "vehicle_id": ticket.vehicle_id,
             "category_id": ticket.category_id,
             "category_name": ticket.category.name if ticket.category else None,
-            "priority": ticket.priority.value,
+            "priority": ticket.priority,
             "old_status": old_status,
             "new_status": new_status,
         }
@@ -126,6 +180,40 @@ def update_ticket_status(ticket_id: int, data: TicketStatusUpdate, db: Session =
     except Exception:
         db.rollback()
         raise HTTPException(status_code=400, detail="Could not update ticket status")
+
+
+@app.delete("/tickets/{ticket_id}")
+def delete_ticket(ticket_id: int, changed_by_id: int = 1, db: Session = Depends(get_db)):
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None)).first()
+    if not ticket:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    try:
+        ticket.deleted_at = datetime.utcnow()
+
+        event_payload = {
+            "event": "deleted",
+            "ticket_title": ticket.title,
+            "vehicle_id": ticket.vehicle_id,
+            "category_id": ticket.category_id,
+            "priority": ticket.priority,
+            "old_status": ticket.status.value if hasattr(ticket.status, "value") else str(ticket.status),
+            "new_status": None,
+        }
+
+        history = TicketHistory(
+            ticket_id=ticket.id,
+            old_status=event_payload["old_status"],
+            new_status=event_payload["old_status"],
+            event_type=json.dumps(event_payload),
+            changed_by_id=changed_by_id,
+        )
+        db.add(history)
+        db.commit()
+        return {"message": "Ticket deleted", "ticket_id": ticket.id}
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Could not delete ticket")
 
 @app.get("/ticket-history")
 def get_ticket_history(db: Session = Depends(get_db)):
@@ -164,7 +252,7 @@ def get_ticket_history(db: Session = Depends(get_db)):
             "vehicle_id": payload.get("vehicle_id") if payload else (row.ticket.vehicle_id if row.ticket else None),
             "category_id": payload.get("category_id") if payload else (row.ticket.category_id if row.ticket else None),
             "category_name": category_name,
-            "priority": payload.get("priority") if payload else (row.ticket.priority.value if row.ticket else None),
+            "priority": payload.get("priority") if payload else (row.ticket.priority if row.ticket else None),
             "created_at": row.created_at,
         })
 

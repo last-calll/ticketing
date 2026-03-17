@@ -1,7 +1,7 @@
 from pydantic import BaseModel, ConfigDict
 from typing import Optional, List
 from datetime import datetime
-from src.models.types import TicketStatus, Priority
+from src.models.types import TicketStatus
 
 # --- Child Schemas ---
 class CommentSchema(BaseModel):
@@ -34,7 +34,7 @@ class TicketCreate(BaseModel):
     description: Optional[str] = None
     vehicle_id: str
     category_id: int
-    priority: Priority = Priority.MEDIUM
+    priority: str = "MEDIUM"
     creator_id: int
 
 class TicketStatusUpdate(BaseModel):
@@ -48,7 +48,7 @@ class Ticket(BaseModel):
     description: Optional[str]
     vehicle_id: str
     status: TicketStatus
-    priority: Priority
+    priority: str
     category_id: int
     creator_id: int
     created_at: datetime

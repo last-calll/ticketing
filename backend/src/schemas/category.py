@@ -1,11 +1,10 @@
 from pydantic import BaseModel
 from typing import Optional
-from src.models.types import Priority
 
 class CategoryBase(BaseModel):
     name: str
     description: Optional[str] = None
-    default_priority: Priority = Priority.MEDIUM
+    default_priority: str = "MEDIUM"
 
 class Category(CategoryBase):
     id: int

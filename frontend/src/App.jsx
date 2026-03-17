@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import api from './api';
 import './App.css';
 
@@ -6,6 +6,7 @@ function App() {
   const statusOptions = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'];
   const [role, setRole] = useState('DRIVER');
   const [categories, setCategories] = useState([]);
+  const [priorities, setPriorities] = useState([]);
   const [tickets, setTickets] = useState([]);
   const [statusDrafts, setStatusDrafts] = useState({});
   const [updatingTicketId, setUpdatingTicketId] = useState(null);
@@ -35,11 +36,20 @@ function App() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [catRes] = await Promise.all([api.get('/categories'), refreshTickets()]);
+        const [catRes, prioRes] = await Promise.all([
+          api.get('/categories'),
+          api.get('/priorities')
+        ]);
         setCategories(catRes.data);
+        setPriorities(prioRes.data);
+        await refreshTickets();
 
         if (catRes.data.length > 0) {
           setFormData((prev) => ({ ...prev, category_id: catRes.data[0].id }));
+        }
+        if (prioRes.data.length > 0) {
+          const preferred = prioRes.data.find((p) => p.code === 'MEDIUM')?.code || prioRes.data[0].code;
+          setFormData((prev) => ({ ...prev, priority: preferred }));
         }
       } catch (err) {
         console.error('Initialization error:', err);
@@ -171,10 +181,9 @@ function App() {
                   <div className="field-group">
                     <label>Priority</label>
                     <select name="priority" value={formData.priority} onChange={handleChange}>
-                      <option value="LOW">Low</option>
-                      <option value="MEDIUM">Medium</option>
-                      <option value="HIGH">High</option>
-                      <option value="URGENT">Urgent</option>
+                      {priorities.map((p) => (
+                        <option key={p.id} value={p.code}>{p.label}</option>
+                      ))}
                     </select>
                   </div>
                 </div>

@@ -1,7 +1,6 @@
-from sqlalchemy import Column, Integer, String, Enum
+from sqlalchemy import Column, Integer, String
 from sqlalchemy.orm import relationship
 from src.database import Base
-from src.models.types import Priority
 
 
 class Category(Base):
@@ -12,7 +11,7 @@ class Category(Base):
     description = Column(String, nullable=True)
 
     # The default priority helps suggest urgency to the operator
-    default_priority = Column(Enum(Priority), default=Priority.MEDIUM)
+    default_priority = Column(String, default="MEDIUM")
 
     # Link back to tickets
     tickets = relationship("Ticket", back_populates="category")
