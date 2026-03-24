@@ -3,7 +3,14 @@ import api from './api';
 import './App.css';
 
 function App() {
-  const statusOptions = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'];
+  // --- 2. WORKFLOW TRANSITION LOGIC ---
+  const statusFlow = {
+    'OPEN': ['IN_PROGRESS', 'CLOSED'],
+    'IN_PROGRESS': ['RESOLVED', 'OPEN'],
+    'RESOLVED': ['CLOSED', 'IN_PROGRESS'],
+    'CLOSED': ['OPEN'] // Allow reopening if needed
+  };
+
   const [role, setRole] = useState('DRIVER');
   const [categories, setCategories] = useState([]);
   const [priorities, setPriorities] = useState([]);
@@ -135,11 +142,13 @@ function App() {
   const urgentCount = tickets.filter((t) => t.priority === 'URGENT').length;
   const openCount = tickets.filter((t) => t.status === 'OPEN').length;
 
-  // Helper function to render a single ticket to avoid repeating code
   const renderTicketCard = (t) => {
     const priorityClass =
       (t.priority === 'HIGH' || t.priority === 'URGENT') ? 'high-priority'
         : (t.priority === 'MEDIUM') ? 'med-priority' : 'low-priority';
+
+    // Get only valid next steps for this specific ticket's status
+    const availableOptions = statusFlow[t.status] || [];
 
     return (
       <div key={t.id} className={`ticket-item ${priorityClass}`}>
@@ -155,26 +164,35 @@ function App() {
         <p className="ticket-meta">
           <strong>Vehicle:</strong> {t.vehicle_id} | <strong>Priority:</strong> {t.priority}
         </p>
+        
         {role === 'OPERATOR' && (
           <div className="status-row">
-            <select
-              value={statusDrafts[t.id] || t.status}
-              onChange={(e) => handleStatusDraftChange(t.id, e.target.value)}
-            >
-              {statusOptions.map((status) => (
-                <option key={status} value={status}>{status}</option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="btn-status"
-              onClick={() => handleStatusUpdate(t)}
-              disabled={updatingTicketId === t.id}
-            >
-              {updatingTicketId === t.id ? 'Updating...' : 'Update Status'}
-            </button>
+            {availableOptions.length > 0 ? (
+              <>
+                <select
+                  value={statusDrafts[t.id] || t.status}
+                  onChange={(e) => handleStatusDraftChange(t.id, e.target.value)}
+                >
+                  <option value={t.status}>{t.status} (Current)</option>
+                  {availableOptions.map((status) => (
+                    <option key={status} value={status}>{status}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn-status"
+                  onClick={() => handleStatusUpdate(t)}
+                  disabled={updatingTicketId === t.id}
+                >
+                  {updatingTicketId === t.id ? 'Updating...' : 'Update Status'}
+                </button>
+              </>
+            ) : (
+              <span className="status-locked">Status Finalized</span>
+            )}
           </div>
         )}
+        
         <p className="ticket-desc">{t.description}</p>
         <small className="ticket-date">{new Date(t.created_at).toLocaleString()}</small>
       </div>
@@ -300,7 +318,6 @@ function App() {
           )}
         </div>
 
-        {/* --- URGENT ZONE --- */}
         {urgentTickets.length > 0 && (
           <div className="urgent-dashboard">
             <h3 className="zone-label">⚠️ Priority Actions ({urgentTickets.length})</h3>
@@ -310,7 +327,6 @@ function App() {
           </div>
         )}
 
-        {/* --- REGULAR ZONE --- */}
         <div className="standard-zone">
           {urgentTickets.length > 0 && <h3 className="zone-label">General Queue</h3>}
           <div className="ticket-list">
