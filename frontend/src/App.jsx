@@ -10,6 +10,7 @@ function App() {
   const [tickets, setTickets] = useState([]);
   const [statusDrafts, setStatusDrafts] = useState({});
   const [updatingTicketId, setUpdatingTicketId] = useState(null);
+  const [searchTerm, setSearchTerm] = useState(''); // NEW: Search state
   const [formData, setFormData] = useState({
     title: '',
     description: '',
@@ -89,7 +90,7 @@ function App() {
       await api.delete(`/tickets/${id}`);
       setTickets((prev) => prev.filter((t) => t.id !== id));
     } catch (err) {
-      alert('Failed to delete. Did you add the delete route to the backend yet?');
+      alert('Failed to delete.');
     }
   };
 
@@ -119,8 +120,16 @@ function App() {
     }
   };
 
+  // --- FILTER LOGIC ---
   const driverTickets = tickets.filter((t) => t.creator_id === formData.creator_id);
-  const displayedTickets = role === 'OPERATOR' ? tickets : driverTickets;
+  const baseTickets = role === 'OPERATOR' ? tickets : driverTickets;
+  
+  // Filter by Vehicle ID or Title
+  const displayedTickets = baseTickets.filter((t) => 
+    t.vehicle_id.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    t.title.toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
   const urgentCount = tickets.filter((t) => t.priority === 'URGENT').length;
   const openCount = tickets.filter((t) => t.status === 'OPEN').length;
 
@@ -226,9 +235,24 @@ function App() {
       </main>
 
       <section className="list-section">
-        <h2 className="list-title">
-          {role === 'OPERATOR' ? 'All Active Tickets' : 'My Tickets'} ({displayedTickets.length})
-        </h2>
+        <div className="list-header-row">
+          <h2 className="list-title">
+            {role === 'OPERATOR' ? 'All Active Tickets' : 'My Tickets'} ({displayedTickets.length})
+          </h2>
+          
+          {/* NEW: Search Bar UI */}
+          {role === 'OPERATOR' && (
+            <div className="search-bar">
+              <input 
+                type="text" 
+                placeholder="Filter by Vehicle ID..." 
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
+          )}
+        </div>
+
         <div className="ticket-list">
           {[...displayedTickets].reverse().map((t) => {
             const priorityClass =

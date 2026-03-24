@@ -360,3 +360,27 @@ textarea:focus {
     max-width: none;
   }
 }
+
+
+.list-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1.5rem;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.search-bar input {
+  padding: 0.6rem 1rem;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  min-width: 250px;
+  font-size: 0.9rem;
+}
+
+.search-bar input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
+}
