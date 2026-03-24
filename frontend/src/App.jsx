@@ -10,7 +10,7 @@ function App() {
   const [tickets, setTickets] = useState([]);
   const [statusDrafts, setStatusDrafts] = useState({});
   const [updatingTicketId, setUpdatingTicketId] = useState(null);
-  const [searchTerm, setSearchTerm] = useState(''); // NEW: Search state
+  const [searchTerm, setSearchTerm] = useState(''); 
   const [formData, setFormData] = useState({
     title: '',
     description: '',
@@ -124,14 +124,62 @@ function App() {
   const driverTickets = tickets.filter((t) => t.creator_id === formData.creator_id);
   const baseTickets = role === 'OPERATOR' ? tickets : driverTickets;
   
-  // Filter by Vehicle ID or Title
   const displayedTickets = baseTickets.filter((t) => 
-    t.vehicle_id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    t.title.toLowerCase().includes(searchTerm.toLowerCase())
+    t.vehicle_id.toLowerCase().includes(searchTerm.toLowerCase())
   );
+
+  // --- DASHBOARD SPLIT LOGIC ---
+  const urgentTickets = displayedTickets.filter(t => t.priority === 'URGENT' || t.priority === 'HIGH');
+  const regularTickets = displayedTickets.filter(t => t.priority !== 'URGENT' && t.priority !== 'HIGH');
 
   const urgentCount = tickets.filter((t) => t.priority === 'URGENT').length;
   const openCount = tickets.filter((t) => t.status === 'OPEN').length;
+
+  // Helper function to render a single ticket to avoid repeating code
+  const renderTicketCard = (t) => {
+    const priorityClass =
+      (t.priority === 'HIGH' || t.priority === 'URGENT') ? 'high-priority'
+        : (t.priority === 'MEDIUM') ? 'med-priority' : 'low-priority';
+
+    return (
+      <div key={t.id} className={`ticket-item ${priorityClass}`}>
+        <div className="ticket-header">
+          <span className="ticket-title">{t.title}</span>
+          <div className="header-actions">
+            <span className="badge">{t.status}</span>
+            {role === 'OPERATOR' && (
+              <button onClick={() => handleDelete(t.id)} className="btn-delete">Delete</button>
+            )}
+          </div>
+        </div>
+        <p className="ticket-meta">
+          <strong>Vehicle:</strong> {t.vehicle_id} | <strong>Priority:</strong> {t.priority}
+        </p>
+        {role === 'OPERATOR' && (
+          <div className="status-row">
+            <select
+              value={statusDrafts[t.id] || t.status}
+              onChange={(e) => handleStatusDraftChange(t.id, e.target.value)}
+            >
+              {statusOptions.map((status) => (
+                <option key={status} value={status}>{status}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn-status"
+              onClick={() => handleStatusUpdate(t)}
+              disabled={updatingTicketId === t.id}
+            >
+              {updatingTicketId === t.id ? 'Updating...' : 'Update Status'}
+            </button>
+          </div>
+        )}
+        <p className="ticket-desc">{t.description}</p>
+        <small className="ticket-date">{new Date(t.created_at).toLocaleString()}</small>
+      </div>
+    );
+  };
 
   return (
     <div className="container">
@@ -237,10 +285,9 @@ function App() {
       <section className="list-section">
         <div className="list-header-row">
           <h2 className="list-title">
-            {role === 'OPERATOR' ? 'All Active Tickets' : 'My Tickets'} ({displayedTickets.length})
+            {role === 'OPERATOR' ? 'Operations Overview' : 'My Tickets'}
           </h2>
           
-          {/* NEW: Search Bar UI */}
           {role === 'OPERATOR' && (
             <div className="search-bar">
               <input 
@@ -253,51 +300,22 @@ function App() {
           )}
         </div>
 
-        <div className="ticket-list">
-          {[...displayedTickets].reverse().map((t) => {
-            const priorityClass =
-              (t.priority === 'HIGH' || t.priority === 'URGENT') ? 'high-priority'
-                : (t.priority === 'MEDIUM') ? 'med-priority' : 'low-priority';
+        {/* --- URGENT ZONE --- */}
+        {urgentTickets.length > 0 && (
+          <div className="urgent-dashboard">
+            <h3 className="zone-label">⚠️ Priority Actions ({urgentTickets.length})</h3>
+            <div className="ticket-list">
+              {[...urgentTickets].reverse().map(renderTicketCard)}
+            </div>
+          </div>
+        )}
 
-            return (
-              <div key={t.id} className={`ticket-item ${priorityClass}`}>
-                <div className="ticket-header">
-                  <span className="ticket-title">{t.title}</span>
-                  <div className="header-actions">
-                    <span className="badge">{t.status}</span>
-                    {role === 'OPERATOR' && (
-                      <button onClick={() => handleDelete(t.id)} className="btn-delete">Delete</button>
-                    )}
-                  </div>
-                </div>
-                <p className="ticket-meta">
-                  <strong>Vehicle:</strong> {t.vehicle_id} | <strong>Priority:</strong> {t.priority}
-                </p>
-                {role === 'OPERATOR' && (
-                  <div className="status-row">
-                    <select
-                      value={statusDrafts[t.id] || t.status}
-                      onChange={(e) => handleStatusDraftChange(t.id, e.target.value)}
-                    >
-                      {statusOptions.map((status) => (
-                        <option key={status} value={status}>{status}</option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      className="btn-status"
-                      onClick={() => handleStatusUpdate(t)}
-                      disabled={updatingTicketId === t.id}
-                    >
-                      {updatingTicketId === t.id ? 'Updating...' : 'Update Status'}
-                    </button>
-                  </div>
-                )}
-                <p className="ticket-desc">{t.description}</p>
-                <small className="ticket-date">{new Date(t.created_at).toLocaleString()}</small>
-              </div>
-            );
-          })}
+        {/* --- REGULAR ZONE --- */}
+        <div className="standard-zone">
+          {urgentTickets.length > 0 && <h3 className="zone-label">General Queue</h3>}
+          <div className="ticket-list">
+            {[...regularTickets].reverse().map(renderTicketCard)}
+          </div>
         </div>
       </section>
     </div>

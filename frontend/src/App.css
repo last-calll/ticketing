@@ -384,3 +384,36 @@ textarea:focus {
   border-color: var(--primary);
   box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
 }
+
+/* Dashboard Zones */
+.urgent-dashboard {
+  background: #fff5f5; /* Light red tint */
+  border: 2px solid #feb2b2;
+  padding: 1.5rem;
+  border-radius: 12px;
+  margin-bottom: 2rem;
+  box-shadow: 0 4px 6px -1px rgba(229, 62, 62, 0.1);
+}
+
+.standard-zone {
+  padding: 1rem 0;
+}
+
+.zone-label {
+  font-size: 0.9rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 1rem;
+  color: #4a5568;
+}
+
+.urgent-dashboard .zone-label {
+  color: #c53030; /* Urgent Red */
+}
+
+/* Make Urgent Tickets Pop even more */
+.urgent-dashboard .ticket-item {
+  border-right: 4px solid #fc8181;
+  background-color: #ffffff;
+}
