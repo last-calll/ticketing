@@ -24,6 +24,9 @@ services:
       target: dev
     environment:
       - DATABASE_URL=${DATABASE_URL}
+      - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
+      - LLM_MODEL_NAME=${LLM_MODEL_NAME}
+      - LLM_API_KEY=${LLM_API_KEY}
     ports:
       - 8000:8000
     volumes:

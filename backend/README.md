@@ -41,6 +41,10 @@ Once the server is running, you can interact with the following endpoints:
 
 FastAPI automatically generates interactive Swagger UI documentation. View it here: **[http://localhost:8000/docs](http://localhost:8000/docs)**.
 
+## Telegram API
+
+To update the webhook, open <https://api.telegram.org/botTELEGRAM_TOKEN/setWebhook?url=WEBHOOK_URL> where `TELEGRAM_TOKEN` is taken from the `.env` file, and `WEBHOOK_URL` is a url to the FastAPI backend webhook (e.g., `example.com/webhook`).
+
 ## Example Usage
 
 ### Create a Ticket

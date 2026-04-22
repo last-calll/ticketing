@@ -17,6 +17,31 @@ from src.schemas import (
 )
 from src.models.types import TicketStatus
 
+import os
+import sys
+from fastapi import Request
+from telegram import Update
+from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from dotenv import load_dotenv
+from contextlib import asynccontextmanager
+from litellm import completion
+
+load_dotenv()
+
+TOKEN = os.getenv("TELEGRAM_TOKEN")
+LLM_API_KEY = os.getenv("LLM_API_KEY")
+LLM_MODEL_NAME = os.getenv("LLM_MODEL_NAME")
+
+if not TOKEN or not LLM_API_KEY or not LLM_MODEL_NAME:
+    sys.exit("No tokens found in environment.")
+
+tg_app = Application.builder().token(TOKEN).build()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await tg_app.initialize()
+    yield
+
 # Create tables immediately on start
 Base.metadata.create_all(bind=engine)
 
@@ -54,7 +79,7 @@ def _ensure_seed_data():
 
 _ensure_seed_data()
 
-app = FastAPI(title="Logistics Ticketing")
+app = FastAPI(title="Logistics Ticketing", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -262,6 +287,92 @@ def get_ticket_history(db: Session = Depends(get_db)):
 @app.get("/categories", response_model=List[CategorySchema])
 def get_categories(db: Session = Depends(get_db)):
     return db.query(Category).all()
+
+# TELEGRAM
+
+# LLM Logic
+async def get_ai_response(user_text: str):
+    """Fetches a response from any model defined in LLM_MODEL_NAME"""
+    try:
+        response = completion(
+            model=LLM_MODEL_NAME,
+            messages=[{"role": "user", "content": user_text}],
+            api_key=LLM_API_KEY
+        )
+        return response.choices[0].message.content
+    except Exception as e:
+        return f"🤯 Sorry, my brain glitched: {str(e)}"
+
+#Telegram Handlers
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Hello! I'm now powered by Mistral (via LiteLLM). Ask me anything!")
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Takes user text, sends to LLM, and replies with the result"""
+    user_query = update.message.text
+    
+    # Send a "typing..." action so the user knows the AI is thinking
+    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
+    
+    # Get the answer from Mistral/LiteLLM
+    ai_answer = await get_ai_response(user_query)
+    
+    await update.message.reply_text(ai_answer)
+
+# Register Handlers
+tg_app.add_handler(CommandHandler("start", start))
+tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+
+# The Webhook Endpoint
+@app.post("/webhook")
+async def process_telegram_update(request: Request):
+    data = await request.json()
+    update = Update.de_json(data, tg_app.bot)
+    await tg_app.process_update(update)
+    return {"status": "ok"}
+
+
+# LLM Logic
+async def get_ai_response(user_text: str):
+    """Fetches a response from any model defined in LLM_MODEL_NAME"""
+    try:
+        response = completion(
+            model=LLM_MODEL_NAME,
+            messages=[{"role": "user", "content": user_text}],
+            api_key=LLM_API_KEY
+        )
+        return response.choices[0].message.content
+    except Exception as e:
+        return f"🤯 Sorry, my brain glitched: {str(e)}"
+
+# Telegram Handlers
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Hello! I'm now powered by Mistral (via LiteLLM). Ask me anything!")
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Takes user text, sends to LLM, and replies with the result"""
+    user_query = update.message.text
+    
+    # Send a "typing..." action so the user knows the AI is thinking
+    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
+    
+    # Get the answer from Mistral/LiteLLM
+    ai_answer = await get_ai_response(user_query)
+    
+    await update.message.reply_text(ai_answer)
+
+# Register Handlers
+tg_app.add_handler(CommandHandler("start", start))
+tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+
+# The Webhook Endpoint
+@app.post("/webhook")
+async def process_telegram_update(request: Request):
+    data = await request.json()
+    update = Update.de_json(data, tg_app.bot)
+    await tg_app.process_update(update)
+    return {"status": "ok"}
+
 
 if __name__ == "__main__":
     uvicorn.run("src.main:app", host="0.0.0.0", port=8000, reload=True)
