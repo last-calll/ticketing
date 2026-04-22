@@ -11,3 +11,11 @@ dependencies = [
     "sqlalchemy>=2.0.0",
     "psycopg2-binary>=2.9.9",
 ]
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.39.3",
+]
+
+[tool.pyright]
+typeCheckingMode = "standard"
