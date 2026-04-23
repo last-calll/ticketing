@@ -32,14 +32,14 @@ TOKEN = os.getenv("TELEGRAM_TOKEN")
 LLM_API_KEY = os.getenv("LLM_API_KEY")
 LLM_MODEL_NAME = os.getenv("LLM_MODEL_NAME")
 
-if not TOKEN or not LLM_API_KEY or not LLM_MODEL_NAME:
-    sys.exit("No tokens found in environment.")
-
-tg_app = Application.builder().token(TOKEN).build()
+tg_app = None
+if TOKEN and LLM_API_KEY and LLM_MODEL_NAME:
+    tg_app = Application.builder().token(TOKEN).build()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await tg_app.initialize()
+    if tg_app:
+        await tg_app.initialize()
     yield
 
 # Create tables immediately on start
@@ -94,14 +94,9 @@ def root():
     return {"status": "online"}
 
 # --- 1. TICKETS ---
-@app.get("/tickets", response_model=List[TicketSchema])
+@app.get("/tickets")
 def get_tickets(db: Session = Depends(get_db)):
-    return (
-        db.query(Ticket)
-        .options(joinedload(Ticket.history))
-        .filter(Ticket.deleted_at.is_(None))
-        .all()
-    )
+    return db.query(Ticket).filter(Ticket.deleted_at.is_(None)).all()
 
 
 @app.get("/priorities", response_model=List[PriorityLevelSchema])
@@ -320,59 +315,59 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(ai_answer)
 
 # Register Handlers
-tg_app.add_handler(CommandHandler("start", start))
-tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+if tg_app:
+    tg_app.add_handler(CommandHandler("start", start))
+    tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
 # The Webhook Endpoint
 @app.post("/webhook")
 async def process_telegram_update(request: Request):
+    if not tg_app:
+        return {"status": "telegram not configured"}
     data = await request.json()
     update = Update.de_json(data, tg_app.bot)
     await tg_app.process_update(update)
     return {"status": "ok"}
 
+# Logic for Managers
+from sqlalchemy import func
 
-# LLM Logic
-async def get_ai_response(user_text: str):
-    """Fetches a response from any model defined in LLM_MODEL_NAME"""
+@app.get("/analytics/summary")
+def get_analytics_summary(db: Session = Depends(get_db)):
     try:
-        response = completion(
-            model=LLM_MODEL_NAME,
-            messages=[{"role": "user", "content": user_text}],
-            api_key=LLM_API_KEY
+        # 1. Categories Breakdown
+        category_stats = (
+            db.query(Category.name, func.count(Ticket.id))
+            .join(Ticket, Ticket.category_id == Category.id)
+            .group_by(Category.name)
+            .all()
         )
-        return response.choices[0].message.content
+
+        # 2. Status Breakdown (Handling Enum to String conversion)
+        status_stats = (
+            db.query(Ticket.status, func.count(Ticket.id))
+            .group_by(Ticket.status)
+            .all()
+        )
+
+        # 3. Monthly stats (Python-side grouping to avoid SQL syntax errors)
+        all_tickets = db.query(Ticket.created_at, Ticket.status).all()
+        monthly_map = {}
+        for t in all_tickets:
+            # Only count as 'solved' if status is CLOSED
+            status_str = t.status.value if hasattr(t.status, 'value') else str(t.status)
+            if status_str == "CLOSED":
+                month = t.created_at.strftime('%Y-%m')
+                monthly_map[month] = monthly_map.get(month, 0) + 1
+
+        return {
+            "categories": {name: count for name, count in category_stats},
+            "statuses": { (s.value if hasattr(s, 'value') else str(s)): c for s, c in status_stats },
+            "monthly_solved": monthly_map
+        }
     except Exception as e:
-        return f"🤯 Sorry, my brain glitched: {str(e)}"
-
-# Telegram Handlers
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Hello! I'm now powered by Mistral (via LiteLLM). Ask me anything!")
-
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Takes user text, sends to LLM, and replies with the result"""
-    user_query = update.message.text
-    
-    # Send a "typing..." action so the user knows the AI is thinking
-    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
-    
-    # Get the answer from Mistral/LiteLLM
-    ai_answer = await get_ai_response(user_query)
-    
-    await update.message.reply_text(ai_answer)
-
-# Register Handlers
-tg_app.add_handler(CommandHandler("start", start))
-tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
-
-# The Webhook Endpoint
-@app.post("/webhook")
-async def process_telegram_update(request: Request):
-    data = await request.json()
-    update = Update.de_json(data, tg_app.bot)
-    await tg_app.process_update(update)
-    return {"status": "ok"}
-
+        print(f"CRITICAL ERROR: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":
     uvicorn.run("src.main:app", host="0.0.0.0", port=8000, reload=True)

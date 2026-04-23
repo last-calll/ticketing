@@ -1,98 +1,80 @@
 import { useEffect, useState } from 'react';
 import api from './api';
 import './App.css';
+import { Pie, Bar } from 'react-chartjs-2';
+import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement } from 'chart.js';
+
+ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement);
 
 function App() {
-  // --- 2. WORKFLOW TRANSITION LOGIC ---
   const statusFlow = {
     'OPEN': ['IN_PROGRESS', 'CLOSED'],
     'IN_PROGRESS': ['RESOLVED', 'OPEN'],
     'RESOLVED': ['CLOSED', 'IN_PROGRESS'],
-    'CLOSED': ['OPEN'] // Allow reopening if needed
+    'CLOSED': ['OPEN']
   };
 
-  const [role, setRole] = useState('DRIVER');
-  const [categories, setCategories] = useState([]);
-  const [priorities, setPriorities] = useState([]);
+  // Roles are now just OPERATOR and MANAGER
+  const [role, setRole] = useState('OPERATOR');
   const [tickets, setTickets] = useState([]);
+  const [analytics, setAnalytics] = useState(null);
   const [statusDrafts, setStatusDrafts] = useState({});
   const [updatingTicketId, setUpdatingTicketId] = useState(null);
-  const [searchTerm, setSearchTerm] = useState(''); 
-  const [formData, setFormData] = useState({
-    title: '',
-    description: '',
-    vehicle_id: '',
-    category_id: 1,
-    priority: 'MEDIUM',
-    creator_id: 1,
-  });
+  const [searchTerm, setSearchTerm] = useState('');
+  const [history, setHistory] = useState([]);
+  const [priorityFilter, setPriorityFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
   const refreshTickets = async () => {
-    const res = await api.get('/tickets');
-    setTickets(res.data);
-    setStatusDrafts((prev) => {
-      const next = { ...prev };
+    try {
+      const res = await api.get('/tickets');
+      setTickets(res.data);
+      
+      // Initialize status drafts
+      const drafts = {};
       res.data.forEach((ticket) => {
-        if (!next[ticket.id]) {
-          next[ticket.id] = ticket.status;
-        }
+        drafts[ticket.id] = ticket.status;
       });
-      return next;
-    });
+      setStatusDrafts(drafts);
+    } catch (err) {
+      console.error('Error fetching tickets:', err);
+    }
+  };
+
+  const fetchAnalytics = async () => {
+    try {
+      const res = await api.get('/analytics/summary');
+      setAnalytics(res.data);
+    } catch (err) {
+      console.error('Error fetching analytics:', err);
+    }
+  };
+
+  const fetchHistory = async () => {
+    try {
+      const res = await api.get('/ticket-history');
+      setHistory(res.data);
+    } catch (err) {
+      console.error('Error fetching history:', err);
+    }
   };
 
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [catRes, prioRes] = await Promise.all([
-          api.get('/categories'),
-          api.get('/priorities')
-        ]);
-        setCategories(catRes.data);
-        setPriorities(prioRes.data);
-        await refreshTickets();
-
-        if (catRes.data.length > 0) {
-          setFormData((prev) => ({ ...prev, category_id: catRes.data[0].id }));
-        }
-        if (prioRes.data.length > 0) {
-          const preferred = prioRes.data.find((p) => p.code === 'MEDIUM')?.code || prioRes.data[0].code;
-          setFormData((prev) => ({ ...prev, priority: preferred }));
-        }
-      } catch (err) {
-        console.error('Initialization error:', err);
-      }
-    };
-
-    fetchData();
+    refreshTickets();
   }, []);
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-    const finalValue = (name === 'category_id' || name === 'creator_id')
-      ? parseInt(value, 10)
-      : value;
-
-    setFormData((prev) => ({ ...prev, [name]: finalValue }));
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    try {
-      await api.post('/create-ticket', formData);
-      alert('Ticket sent successfully.');
-      setFormData((prev) => ({ ...prev, title: '', description: '', vehicle_id: '' }));
-      await refreshTickets();
-    } catch (err) {
-      alert('Error submitting ticket.');
+  // Refresh analytics whenever the user switches to Manager mode
+  useEffect(() => {
+    if (role === 'MANAGER') {
+      fetchAnalytics();
+      fetchHistory();
     }
-  };
+  }, [role]);
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this ticket?')) {
-      return;
-    }
-
+    if (!window.confirm('Delete this ticket?')) return;
     try {
       await api.delete(`/tickets/${id}`);
       setTickets((prev) => prev.filter((t) => t.id !== id));
@@ -101,53 +83,41 @@ function App() {
     }
   };
 
-  const handleStatusDraftChange = (ticketId, value) => {
-    setStatusDrafts((prev) => ({ ...prev, [ticketId]: value }));
-  };
-
   const handleStatusUpdate = async (ticket) => {
-    const newStatus = statusDrafts[ticket.id] || ticket.status;
-    if (newStatus === ticket.status) {
-      alert('Please choose a different status first.');
-      return;
-    }
+    const newStatus = statusDrafts[ticket.id];
+    if (newStatus === ticket.status) return;
 
     try {
       setUpdatingTicketId(ticket.id);
       await api.patch(`/tickets/${ticket.id}/status`, {
         new_status: newStatus,
-        changed_by_id: 1,
+        changed_by_id: 1, // Placeholder for Manager/Operator ID
       });
       await refreshTickets();
-      alert(`Status updated: ${ticket.status} -> ${newStatus}`);
+      if (role === 'MANAGER') {
+        await fetchAnalytics();
+      }
     } catch (err) {
-      alert('Failed to update ticket status.');
+      alert('Status update failed.');
     } finally {
       setUpdatingTicketId(null);
     }
   };
 
-  // --- FILTER LOGIC ---
-  const driverTickets = tickets.filter((t) => t.creator_id === formData.creator_id);
-  const baseTickets = role === 'OPERATOR' ? tickets : driverTickets;
-  
-  const displayedTickets = baseTickets.filter((t) => 
-    t.vehicle_id.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const displayedTickets = tickets.filter((t) => {
+    if (searchTerm && !t.vehicle_id.toLowerCase().includes(searchTerm.toLowerCase())) return false;
+    if (priorityFilter && t.priority !== priorityFilter) return false;
+    if (statusFilter && t.status !== statusFilter) return false;
+    if (dateFrom && new Date(t.created_at) < new Date(dateFrom)) return false;
+    if (dateTo && new Date(t.created_at) > new Date(dateTo)) return false;
+    return true;
+  });
 
-  // --- DASHBOARD SPLIT LOGIC ---
   const urgentTickets = displayedTickets.filter(t => t.priority === 'URGENT' || t.priority === 'HIGH');
   const regularTickets = displayedTickets.filter(t => t.priority !== 'URGENT' && t.priority !== 'HIGH');
 
-  const urgentCount = tickets.filter((t) => t.priority === 'URGENT').length;
-  const openCount = tickets.filter((t) => t.status === 'OPEN').length;
-
   const renderTicketCard = (t) => {
-    const priorityClass =
-      (t.priority === 'HIGH' || t.priority === 'URGENT') ? 'high-priority'
-        : (t.priority === 'MEDIUM') ? 'med-priority' : 'low-priority';
-
-    // Get only valid next steps for this specific ticket's status
+    const priorityClass = (t.priority === 'HIGH' || t.priority === 'URGENT') ? 'high-priority' : 'low-priority';
     const availableOptions = statusFlow[t.status] || [];
 
     return (
@@ -156,45 +126,28 @@ function App() {
           <span className="ticket-title">{t.title}</span>
           <div className="header-actions">
             <span className="badge">{t.status}</span>
-            {role === 'OPERATOR' && (
-              <button onClick={() => handleDelete(t.id)} className="btn-delete">Delete</button>
-            )}
+            <button onClick={() => handleDelete(t.id)} className="btn-delete">Delete</button>
           </div>
         </div>
-        <p className="ticket-meta">
-          <strong>Vehicle:</strong> {t.vehicle_id} | <strong>Priority:</strong> {t.priority}
-        </p>
+        <p className="ticket-meta"><strong>Vehicle:</strong> {t.vehicle_id} | <strong>Priority:</strong> {t.priority}</p>
         
-        {role === 'OPERATOR' && (
-          <div className="status-row">
-            {availableOptions.length > 0 ? (
-              <>
-                <select
-                  value={statusDrafts[t.id] || t.status}
-                  onChange={(e) => handleStatusDraftChange(t.id, e.target.value)}
-                >
-                  <option value={t.status}>{t.status} (Current)</option>
-                  {availableOptions.map((status) => (
-                    <option key={status} value={status}>{status}</option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn-status"
-                  onClick={() => handleStatusUpdate(t)}
-                  disabled={updatingTicketId === t.id}
-                >
-                  {updatingTicketId === t.id ? 'Updating...' : 'Update Status'}
-                </button>
-              </>
-            ) : (
-              <span className="status-locked">Status Finalized</span>
-            )}
-          </div>
-        )}
-        
+        <div className="status-row">
+          <select
+            value={statusDrafts[t.id] || t.status}
+            onChange={(e) => setStatusDrafts({ ...statusDrafts, [t.id]: e.target.value })}
+          >
+            <option value={t.status}>{t.status} (Current)</option>
+            {availableOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+          </select>
+          <button 
+            className="btn-status" 
+            onClick={() => handleStatusUpdate(t)}
+            disabled={updatingTicketId === t.id}
+          >
+            {updatingTicketId === t.id ? '...' : 'Update'}
+          </button>
+        </div>
         <p className="ticket-desc">{t.description}</p>
-        <small className="ticket-date">{new Date(t.created_at).toLocaleString()}</small>
       </div>
     );
   };
@@ -203,135 +156,133 @@ function App() {
     <div className="container">
       <header className="app-header">
         <div>
-          <h1>Logistics Support</h1>
-          <p className="subtitle">
-            Current mode: <strong>{role === 'OPERATOR' ? 'Operator dashboard' : 'Driver dashboard'}</strong>
-          </p>
+          <h1>Logistics Admin</h1>
+          <p className="subtitle">Role: <strong>{role}</strong></p>
         </div>
         <div className="role-switcher">
-          <button
-            className={role === 'DRIVER' ? 'active' : ''}
-            onClick={() => setRole('DRIVER')}
-          >
-            Driver View
-          </button>
-          <button
-            className={role === 'OPERATOR' ? 'active' : ''}
-            onClick={() => setRole('OPERATOR')}
-          >
-            Operator View
-          </button>
+          <button className={role === 'OPERATOR' ? 'active' : ''} onClick={() => setRole('OPERATOR')}>Operator</button>
+          <button className={role === 'MANAGER' ? 'active' : ''} onClick={() => setRole('MANAGER')}>Manager</button>
         </div>
       </header>
 
-      <main className="dashboard">
-        {role === 'DRIVER' && (
-          <>
-            <section className="card">
-              <h2>Submit New Ticket</h2>
-              <form onSubmit={handleSubmit} className="ticket-form">
-                <input
-                  name="title"
-                  placeholder="Issue Title"
-                  value={formData.title}
-                  onChange={handleChange}
-                  required
+      {role === 'MANAGER' && analytics && (
+        <section className="manager-dashboard-v2">
+          <div className="analytics-grid">
+            
+            {/* CARD 1: Quick Stats */}
+            <div className="stat-card highlights">
+              <div className="mini-stat">
+                <label>Total Active</label>
+                <p>{tickets.length}</p>
+              </div>
+              <div className="mini-stat">
+                <label>Urgent</label>
+                <p className="text-red">{tickets.filter(t => t.priority === 'URGENT').length}</p>
+              </div>
+            </div>
+
+            {/* CARD 2: Problem Categories Bar Chart */}
+            <div className="stat-card">
+              <h3>Problem Categories</h3>
+              {analytics.categories && (
+                <Bar
+                  data={{
+                    labels: Object.keys(analytics.categories),
+                    datasets: [{
+                      label: 'Tickets',
+                      data: Object.values(analytics.categories),
+                      backgroundColor: '#4a90e2',
+                    }]
+                  }}
+                  options={{ responsive: true, scales: { y: { beginAtZero: true } } }}
                 />
-                <input
-                  name="vehicle_id"
-                  placeholder="Vehicle ID"
-                  value={formData.vehicle_id}
-                  onChange={handleChange}
-                  required
+              )}
+            </div>
+
+            {/* CARD 3: Monthly Solved Histogram */}
+            <div className="stat-card">
+              <h3>Problems Solved Each Month</h3>
+              {analytics.monthly_solved && (
+                <Bar
+                  data={{
+                    labels: Object.keys(analytics.monthly_solved).sort(),
+                    datasets: [{
+                      label: 'Solved',
+                      data: Object.values(analytics.monthly_solved),
+                      backgroundColor: '#10b981',
+                    }]
+                  }}
+                  options={{ responsive: true, scales: { y: { beginAtZero: true } } }}
                 />
-                <div className="row">
-                  <div className="field-group">
-                    <label>Category</label>
-                    <select name="category_id" value={formData.category_id} onChange={handleChange}>
-                      {categories.map((c) => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
-                      ))}
-                    </select>
+              )}
+            </div>
+
+          </div>
+
+          <div className="card">
+            <h2>Ticket History</h2>
+            <div className="ticket-list">
+              {history.map(h => (
+                <div key={h.id} className="ticket-item">
+                  <div className="ticket-header">
+                    <span className="ticket-title">{h.ticket_title}</span>
                   </div>
-                  <div className="field-group">
-                    <label>Priority</label>
-                    <select name="priority" value={formData.priority} onChange={handleChange}>
-                      {priorities.map((p) => (
-                        <option key={p.id} value={p.code}>{p.label}</option>
-                      ))}
-                    </select>
-                  </div>
+                  <p className="ticket-meta"><strong>Vehicle:</strong> {h.vehicle_id} | <strong>Status:</strong> {h.old_status} → {h.new_status}</p>
+                  <p className="ticket-desc">{h.event_type} at {new Date(h.created_at).toLocaleString()}</p>
                 </div>
-                <textarea
-                  name="description"
-                  placeholder="Details..."
-                  value={formData.description}
-                  onChange={handleChange}
-                  required
-                />
-                <button type="submit" className="btn-primary">Send to Dispatch</button>
-              </form>
-            </section>
-
-            <aside className="card side-card">
-              <h2>Driver Snapshot</h2>
-              <p><strong>My open tickets:</strong> {driverTickets.length}</p>
-              <p><strong>Current creator ID:</strong> {formData.creator_id}</p>
-              <p className="hint">Login is not wired yet, so this uses a temporary creator ID.</p>
-            </aside>
-          </>
-        )}
-
-        {role === 'OPERATOR' && (
-          <section className="operator-grid">
-            <article className="metric">
-              <p className="metric-label">All Tickets</p>
-              <p className="metric-value">{tickets.length}</p>
-            </article>
-            <article className="metric">
-              <p className="metric-label">Open</p>
-              <p className="metric-value">{openCount}</p>
-            </article>
-            <article className="metric">
-              <p className="metric-label">Urgent</p>
-              <p className="metric-value">{urgentCount}</p>
-            </article>
-          </section>
-        )}
-      </main>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       <section className="list-section">
         <div className="list-header-row">
-          <h2 className="list-title">
-            {role === 'OPERATOR' ? 'Operations Overview' : 'My Tickets'}
-          </h2>
-          
-          {role === 'OPERATOR' && (
-            <div className="search-bar">
-              <input 
-                type="text" 
-                placeholder="Filter by Vehicle ID..." 
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-            </div>
-          )}
+          <h2>Ticket Queue</h2>
+          <input 
+            type="text" 
+            placeholder="Search Vehicle ID..." 
+            className="search-input"
+            onChange={(e) => setSearchTerm(e.target.value)} 
+          />
+        </div>
+
+        <div className="filters-row">
+          <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
+            <option value="">All Priorities</option>
+            <option value="LOW">Low</option>
+            <option value="MEDIUM">Medium</option>
+            <option value="HIGH">High</option>
+            <option value="URGENT">Urgent</option>
+          </select>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">All Statuses</option>
+            <option value="OPEN">Open</option>
+            <option value="IN_PROGRESS">In Progress</option>
+            <option value="RESOLVED">Resolved</option>
+            <option value="CLOSED">Closed</option>
+          </select>
+          <div>
+            <label>From Date:</label>
+            <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+          </div>
+          <div>
+            <label>To Date:</label>
+            <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+          </div>
+          <button onClick={() => { setPriorityFilter(''); setStatusFilter(''); setDateFrom(''); setDateTo(''); setSearchTerm(''); }}>Clear Filters</button>
         </div>
 
         {urgentTickets.length > 0 && (
-          <div className="urgent-dashboard">
-            <h3 className="zone-label">⚠️ Priority Actions ({urgentTickets.length})</h3>
-            <div className="ticket-list">
-              {[...urgentTickets].reverse().map(renderTicketCard)}
-            </div>
+          <div className="urgent-zone">
+            <h3 className="zone-label">⚠️ Priority</h3>
+            <div className="ticket-list">{urgentTickets.map(renderTicketCard)}</div>
           </div>
         )}
 
         <div className="standard-zone">
-          {urgentTickets.length > 0 && <h3 className="zone-label">General Queue</h3>}
-          <div className="ticket-list">
-            {[...regularTickets].reverse().map(renderTicketCard)}
-          </div>
+          <h3 className="zone-label">General</h3>
+          <div className="ticket-list">{regularTickets.map(renderTicketCard)}</div>
         </div>
       </section>
     </div>
