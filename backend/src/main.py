@@ -14,6 +14,7 @@ from src.schemas import (
     Category as CategorySchema,
     PriorityLevel as PriorityLevelSchema,
     TicketStatusUpdate,
+    AnalyticsSummary
 )
 from src.models.types import TicketStatus
 
@@ -332,7 +333,7 @@ async def process_telegram_update(request: Request):
 # Logic for Managers
 from sqlalchemy import func
 
-@app.get("/analytics/summary")
+@app.get("/analytics/summary", response_model=AnalyticsSummary)
 def get_analytics_summary(db: Session = Depends(get_db)):
     try:
         # 1. Categories Breakdown
