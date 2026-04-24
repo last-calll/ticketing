@@ -9,6 +9,7 @@ from .ticket import (
 from .user import User, UserCreate
 from .category import Category
 from .priority_level import PriorityLevel
+from .analytics import AnalyticsSummary
 
 __all__ = [
     "Ticket",
@@ -21,4 +22,5 @@ __all__ = [
     "UserCreate",
     "Category",
     "PriorityLevel",
+    "AnalyticsSummary"
 ]
