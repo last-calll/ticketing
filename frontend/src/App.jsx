@@ -8,7 +8,7 @@ ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarEle
 
 function App() {
   const statusFlow = {
-    'OPEN': ['IN_PROGRESS', 'CLOSED'],
+    'OPEN': ['IN_PROGRESS', 'RESOLVED', 'CLOSED'],
     'IN_PROGRESS': ['RESOLVED', 'OPEN'],
     'RESOLVED': ['CLOSED', 'IN_PROGRESS'],
     'CLOSED': ['OPEN']
@@ -26,6 +26,7 @@ function App() {
   const [statusFilter, setStatusFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [categoryView, setCategoryView] = useState('overall');
 
   const refreshTickets = async () => {
     try {
@@ -181,17 +182,34 @@ function App() {
               </div>
             </div>
 
-            {/* CARD 2: Problem Categories Bar Chart */}
+            {/* CARD 2: Problem Categories Bar Chart with Toggle */}
             <div className="stat-card">
-              <h3>Problem Categories</h3>
-              {analytics.categories && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
+                <h3 style={{ margin: 0 }}>Problem Categories</h3>
+                <div className="chart-toggle">
+                  <button 
+                    className={categoryView === 'overall' ? 'active-mini' : 'btn-mini'} 
+                    onClick={() => setCategoryView('overall')}
+                  >Overall</button>
+                  <button 
+                    className={categoryView === 'monthly' ? 'active-mini' : 'btn-mini'} 
+                    onClick={() => setCategoryView('monthly')}
+                  >This Month</button>
+                </div>
+              </div>
+
+              {analytics && (
                 <Bar
                   data={{
-                    labels: Object.keys(analytics.categories),
+                    labels: categoryView === 'overall' 
+                      ? Object.keys(analytics.categories || {}) 
+                      : Object.keys(analytics.categories_monthly || {}),
                     datasets: [{
-                      label: 'Tickets',
-                      data: Object.values(analytics.categories),
-                      backgroundColor: '#4a90e2',
+                      label: categoryView === 'overall' ? 'Total Tickets' : 'Tickets (Current Month)',
+                      data: categoryView === 'overall' 
+                        ? Object.values(analytics.categories || {}) 
+                        : Object.values(analytics.categories_monthly || {}),
+                      backgroundColor: categoryView === 'overall' ? '#4a90e2' : '#f5a623', // Blue for overall, Orange for monthly
                     }]
                   }}
                   options={{ responsive: true, scales: { y: { beginAtZero: true } } }}

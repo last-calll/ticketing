@@ -56,9 +56,15 @@ def seed_db():
                     "Vehicle stuck in mud"
                 ]
                 
+                
                 for i in range(15):
+                    # force 8 tickets to be in the last 20 days (Current Month)
                     # Randomize dates over the last 3 months
-                    random_days_ago = random.randint(0, 90)
+                    if i < 8:
+                        random_days_ago = random.randint(0, 20)
+                    else:
+                        random_days_ago = random.randint(21, 90)
+                        
                     created_at = datetime.now(timezone.utc) - timedelta(days=random_days_ago)
                     
                     new_ticket = Ticket(

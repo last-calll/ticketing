@@ -2,9 +2,10 @@ import uvicorn
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import func
 from typing import List
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 from src.database import engine, get_db
 from src.models import Base, Ticket, Category, TicketHistory, PriorityLevel
@@ -331,15 +332,27 @@ async def process_telegram_update(request: Request):
     return {"status": "ok"}
 
 # Logic for Managers
-from sqlalchemy import func
-
 @app.get("/analytics/summary", response_model=AnalyticsSummary)
 def get_analytics_summary(db: Session = Depends(get_db)):
     try:
+
+        
         # 1. Categories Breakdown
         category_stats = (
             db.query(Category.name, func.count(Ticket.id))
             .join(Ticket, Ticket.category_id == Category.id)
+            .group_by(Category.name)
+            .all()
+        )
+
+        # Current Month ONLY - Solved tickets
+        now = datetime.now(timezone.utc)
+        first_of_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        
+        current_month_stats = (
+            db.query(Category.name, func.count(Ticket.id))
+            .join(Ticket, Ticket.category_id == Category.id)
+            .filter(Ticket.created_at >= first_of_month, Ticket.status == TicketStatus.CLOSED)
             .group_by(Category.name)
             .all()
         )
@@ -363,6 +376,7 @@ def get_analytics_summary(db: Session = Depends(get_db)):
 
         return {
             "categories": {name: count for name, count in category_stats},
+            "categories_monthly": {name: count for name, count in current_month_stats},
             "statuses": { (s.value if hasattr(s, 'value') else str(s)): c for s, c in status_stats },
             "monthly_solved": monthly_map
         }
