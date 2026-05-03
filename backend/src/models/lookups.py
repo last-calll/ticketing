@@ -1,7 +1,8 @@
-from sqlalchemy import Column, Integer, String, DateTime, CHAR, Boolean
+from sqlalchemy import Column, ForeignKey, Integer, String, DateTime, CHAR, Boolean
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from src.database import Base
+from pgvector.sqlalchemy import VECTOR
 
 
 class TicketStatus(Base):
@@ -96,7 +97,7 @@ class RAGDocument(Base):
     document_category_id = Column(
         Integer, ForeignKey("ai.document_categories.id"), nullable=True
     )
-    # document_embedding = Column(Vector)  # Requires pgvector extension if using Postgres
+    document_embedding = Column(VECTOR)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at = Column(
         DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow
