@@ -1,12 +1,12 @@
 -- Mock Database Dump for Logistics Ticketing System
 -- Target: PostgreSQL 16+
 
+CREATE EXTENSION IF NOT EXISTS vector;
+
 -- 1. Schema Initialization
 CREATE SCHEMA IF NOT EXISTS ticketing;
 CREATE SCHEMA IF NOT EXISTS vault;
 CREATE SCHEMA IF NOT EXISTS ai;
-CREATE SCHEMA IF NOT EXISTS analytics;
-CREATE EXTENSION IF NOT EXISTS vector;
 
 -- 2. Custom Types & Enums
 DO $$ BEGIN
