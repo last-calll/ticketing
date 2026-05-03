@@ -7,9 +7,15 @@ from src.models.types import StaffRole
 
 class Staff(Base):
     __tablename__ = "staff"
+    __table_args__ = {"schema": "ticketing"}
 
-    id = Column(Integer, primary_key=True, index=True)
-    role = Column(Enum(StaffRole), nullable=False)
+    id = Column(Integer, primary_key=True)
+    role = Column(
+        Enum(
+            StaffRole, name="staff_role_enum", schema="ticketing", inherit_schema=True
+        ),
+        nullable=False,
+    )
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at = Column(
@@ -21,9 +27,10 @@ class Staff(Base):
 
 class StaffPII(Base):
     __tablename__ = "staff_pii"
+    __table_args__ = {"schema": "vault"}
 
-    staff_id = Column(Integer, ForeignKey("staff.id"), primary_key=True)
-    username = Column(String(50), unique=True, index=True, nullable=False)
+    staff_id = Column(Integer, ForeignKey("ticketing.staff.id"), primary_key=True)
+    username = Column(String(50), unique=True, nullable=False)
     hashed_password = Column(String(255), nullable=False)
     full_name = Column(String(100), nullable=False)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
@@ -36,9 +43,10 @@ class StaffPII(Base):
 
 class Driver(Base):
     __tablename__ = "drivers"
+    __table_args__ = {"schema": "ticketing"}
 
-    id = Column(Integer, primary_key=True, index=True)
-    telegram_chat_id = Column(String(50), unique=True, index=True, nullable=False)
+    id = Column(Integer, primary_key=True)
+    telegram_chat_id = Column(String(50), unique=True, nullable=False)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at = Column(
         DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow
@@ -49,8 +57,9 @@ class Driver(Base):
 
 class DriverPII(Base):
     __tablename__ = "drivers_pii"
+    __table_args__ = {"schema": "vault"}
 
-    driver_id = Column(Integer, ForeignKey("drivers.id"), primary_key=True)
+    driver_id = Column(Integer, ForeignKey("ticketing.drivers.id"), primary_key=True)
     full_name = Column(String(100), nullable=False)
     phone_number = Column(String(20), nullable=True)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)

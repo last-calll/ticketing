@@ -38,7 +38,7 @@ class AttachmentSchema(BaseModel):
 class TicketCreate(BaseModel):
     vehicle_id: int
     driver_id: int
-    category_id: int
+    ticket_category_id: int
     priority_level_id: int
     status_id: int
     original_message_lang_id: int
@@ -57,7 +57,7 @@ class Ticket(BaseModel):
     driver_id: int
     operator_id: Optional[int]
     assignee_id: Optional[int]
-    category_id: int
+    ticket_category_id: int
     priority_level_id: int
     status_id: int
     resolution_type_id: Optional[int]
@@ -70,7 +70,7 @@ class Ticket(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class Category(BaseModel):
+class TicketCategory(BaseModel):
     id: int
     name: str
     description: Optional[str]
