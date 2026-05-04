@@ -46,8 +46,10 @@ class TicketCreate(BaseModel):
 
 
 class TicketStatusUpdate(BaseModel):
-    status_id: int
-    staff_id: int
+    status_id: Optional[int] = None
+    new_status: Optional[str] = None
+    staff_id: Optional[int] = None
+    changed_by_id: Optional[int] = None
 
 
 # --- Output Schema ---

@@ -1,9 +1,9 @@
 from pydantic import BaseModel, EmailStr
-from src.models.types import UserRole
+from src.models.types import StaffRole
 
 class UserBase(BaseModel):
     email: EmailStr
-    role: UserRole = UserRole.DRIVER
+    role: StaffRole = StaffRole.OPERATOR
 
 class UserCreate(UserBase):
     password: str

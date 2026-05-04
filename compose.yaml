@@ -39,6 +39,28 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  bot:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: dev
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
+      - LLM_MODEL_NAME=${LLM_MODEL_NAME}
+      - LLM_API_KEY=${LLM_API_KEY}
+    volumes:
+      - ./backend:/app
+      - /app/.venv
+    networks:
+      - app-network
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["uv", "run", "python", "-m", "src.bot.main_bot"]
+    restart: always
+
   pgadmin:
     image: dpage/pgadmin4
     environment:

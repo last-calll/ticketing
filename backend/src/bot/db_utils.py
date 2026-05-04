@@ -1,0 +1,220 @@
+import re
+from typing import Optional
+from sqlalchemy.orm import Session
+from src.database import SessionLocal
+from src.models import (
+    Driver,
+    Vehicle,
+    Ticket,
+    TicketHistory,
+    TicketStatus,
+    TicketCategory,
+    PriorityLevel,
+    Language,
+    HistoryEventType,
+)
+from src.schemas.ticket import TicketCreate
+
+DEFAULT_CATEGORY_NAME = "Other"
+DEFAULT_PRIORITY_CODE = "MEDIUM"
+DEFAULT_STATUS_NAME = "OPEN"
+DEFAULT_LANGUAGE_CODE = "eng"
+DEFAULT_HISTORY_EVENT_NAME = "TICKET_CREATED"
+
+
+def get_or_create_driver(chat_id: str, db: Session) -> Driver:
+    driver = db.query(Driver).filter(Driver.telegram_chat_id == chat_id).first()
+    if driver:
+        return driver
+
+    driver = Driver(telegram_chat_id=chat_id)
+    db.add(driver)
+    db.commit()
+    db.refresh(driver)
+    return driver
+
+
+def get_default_vehicle_id(db: Session) -> int:
+    vehicle = db.query(Vehicle).filter(Vehicle.is_active.is_(True)).order_by(Vehicle.id.asc()).first()
+    if not vehicle:
+        vehicle = db.query(Vehicle).order_by(Vehicle.id.asc()).first()
+    if not vehicle:
+        raise ValueError("No vehicle records found in database")
+    return vehicle.id
+
+
+def get_default_category_id(db: Session) -> int:
+    category = db.query(TicketCategory).filter(TicketCategory.name == DEFAULT_CATEGORY_NAME).first()
+    if not category:
+        category = db.query(TicketCategory).order_by(TicketCategory.id.asc()).first()
+    if not category:
+        raise ValueError("No ticket category records found in database")
+    return category.id
+
+
+def get_default_priority_id(db: Session) -> int:
+    priority = db.query(PriorityLevel).filter(PriorityLevel.code == DEFAULT_PRIORITY_CODE).first()
+    if not priority:
+        priority = db.query(PriorityLevel).order_by(PriorityLevel.id.asc()).first()
+    if not priority:
+        raise ValueError("No priority level records found in database")
+    return priority.id
+
+
+def get_default_status_id(db: Session) -> int:
+    status = db.query(TicketStatus).filter(TicketStatus.name == DEFAULT_STATUS_NAME).first()
+    if not status:
+        status = db.query(TicketStatus).order_by(TicketStatus.id.asc()).first()
+    if not status:
+        raise ValueError("No ticket status records found in database")
+    return status.id
+
+
+def get_language_id(db: Session, text: str) -> int:
+    language_code = detect_language_code(text)
+    language = db.query(Language).filter(Language.code == language_code).first()
+    if not language:
+        language = db.query(Language).order_by(Language.id.asc()).first()
+    if not language:
+        raise ValueError("No language records found in database")
+    return language.id
+
+
+def detect_language_code(text: str) -> str:
+    if re.search(r"[\u0400-\u04FF]", text):
+        return "rus"
+    return DEFAULT_LANGUAGE_CODE
+
+
+def get_history_event_type_id(db: Session) -> int:
+    event_type = db.query(HistoryEventType).filter(HistoryEventType.name == DEFAULT_HISTORY_EVENT_NAME).first()
+    if event_type:
+        return event_type.id
+    event_type = db.query(HistoryEventType).order_by(HistoryEventType.id.asc()).first()
+    if not event_type:
+        raise ValueError("No history event type records found in database")
+    return event_type.id
+
+
+def get_vehicle_options_text() -> str:
+    with SessionLocal() as db:
+        vehicles = db.query(Vehicle).order_by(Vehicle.id.asc()).all()
+        if not vehicles:
+            return "No vehicles available at the moment."
+        return "\n".join(
+            f"{vehicle.id}. {vehicle.license_plate} ({vehicle.make_model})"
+            for vehicle in vehicles
+        )
+
+
+def get_category_options_text() -> str:
+    with SessionLocal() as db:
+        categories = db.query(TicketCategory).order_by(TicketCategory.id.asc()).all()
+        if not categories:
+            return "No ticket categories available at the moment."
+        return "\n".join(
+            f"{category.id}. {category.name}"
+            for category in categories
+        )
+
+
+def find_vehicle_id(text: str, db: Optional[Session] = None) -> Optional[int]:
+    normalized = text.strip().lower()
+    if not normalized:
+        return None
+
+    def query_vehicle(session: Session) -> Optional[Vehicle]:
+        if normalized.isdigit():
+            vehicle = session.query(Vehicle).filter(Vehicle.id == int(normalized)).first()
+            if vehicle:
+                return vehicle
+        vehicle = session.query(Vehicle).filter(Vehicle.license_plate.ilike(normalized)).first()
+        if vehicle:
+            return vehicle
+        return session.query(Vehicle).filter(Vehicle.license_plate.ilike(f"%{normalized}%") ).first()
+
+    if db is not None:
+        vehicle = query_vehicle(db)
+    else:
+        with SessionLocal() as session:
+            vehicle = query_vehicle(session)
+
+    return vehicle.id if vehicle else None
+
+
+def find_category_id(text: str, db: Optional[Session] = None) -> Optional[int]:
+    normalized = text.strip().lower()
+    if not normalized:
+        return None
+
+    def query_category(session: Session) -> Optional[TicketCategory]:
+        if normalized.isdigit():
+            category = session.query(TicketCategory).filter(TicketCategory.id == int(normalized)).first()
+            if category:
+                return category
+        category = session.query(TicketCategory).filter(TicketCategory.name.ilike(normalized)).first()
+        if category:
+            return category
+        return session.query(TicketCategory).filter(TicketCategory.name.ilike(f"%{normalized}%")).first()
+
+    if db is not None:
+        category = query_category(db)
+    else:
+        with SessionLocal() as session:
+            category = query_category(session)
+
+    return category.id if category else None
+
+
+def create_ticket_for_telegram(
+    title: str,
+    description: str,
+    telegram_chat_id: str,
+    vehicle_id: Optional[int] = None,
+    ticket_category_id: Optional[int] = None,
+) -> dict:
+    if not title or not description:
+        raise ValueError("Title and description are required to create a ticket")
+
+    original_message = f"Title: {title.strip()}\nDescription: {description.strip()}"
+
+    with SessionLocal() as db:
+        driver = get_or_create_driver(chat_id=telegram_chat_id, db=db)
+        if vehicle_id is None:
+            vehicle_id = get_default_vehicle_id(db)
+        if ticket_category_id is None:
+            ticket_category_id = get_default_category_id(db)
+
+        ticket_payload = TicketCreate(
+            vehicle_id=vehicle_id,
+            driver_id=driver.id,
+            ticket_category_id=ticket_category_id,
+            priority_level_id=get_default_priority_id(db),
+            status_id=get_default_status_id(db),
+            original_message_lang_id=get_language_id(db, original_message),
+            original_message=original_message,
+        )
+
+        new_ticket = Ticket(**ticket_payload.model_dump())
+        db.add(new_ticket)
+        db.flush()
+        ticket_id = new_ticket.id
+
+        event_type_id = get_history_event_type_id(db)
+        history = TicketHistory(
+            ticket_id=ticket_id,
+            staff_id=None,
+            event_type_id=event_type_id,
+            event_payload={
+                "event": "ticket_created",
+                "vehicle_id": new_ticket.vehicle_id,
+                "driver_id": new_ticket.driver_id,
+                "ticket_category_id": new_ticket.ticket_category_id,
+                "priority_level_id": new_ticket.priority_level_id,
+                "status_id": new_ticket.status_id,
+            },
+        )
+        db.add(history)
+        db.commit()
+
+    return {"ticket_id": ticket_id}

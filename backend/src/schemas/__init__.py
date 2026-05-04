@@ -11,6 +11,8 @@ from .category import Category
 from .priority_level import PriorityLevel
 from .analytics import AnalyticsSummary
 
+TicketCategory = Category
+
 __all__ = [
     "Ticket",
     "TicketCreate",
@@ -21,6 +23,7 @@ __all__ = [
     "User",
     "UserCreate",
     "Category",
+    "TicketCategory",
     "PriorityLevel",
     "AnalyticsSummary"
 ]

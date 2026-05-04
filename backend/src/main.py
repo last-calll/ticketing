@@ -78,7 +78,76 @@ def root():
 # --- 1. TICKETS ---
 @app.get("/tickets")
 def get_tickets(db: Session = Depends(get_db)):
-    return db.query(Ticket).filter(Ticket.deleted_at.is_(None)).all()
+    tickets = (
+        db.query(Ticket)
+        .options(
+            joinedload(Ticket.priority_level),
+            joinedload(Ticket.status),
+            joinedload(Ticket.ticket_category),
+            joinedload(Ticket.vehicle),
+        )
+        .filter(Ticket.deleted_at.is_(None))
+        .all()
+    )
+
+    # Transform to include the joined data
+    result = []
+    for ticket in tickets:
+        # Parse title and description from original_message
+        original_message = ticket.original_message or ""
+        title = ""
+        description = ""
+        
+        if "\nDescription:" in original_message:
+            parts = original_message.split("\nDescription:", 1)
+            if len(parts) == 2:
+                title_part = parts[0]
+                description = parts[1].strip()
+                if title_part.startswith("Title:"):
+                    title = title_part[6:].strip()
+                else:
+                    title = title_part.strip()
+        elif "Title:" in original_message:
+            # Handle case where there's Title: but no Description:
+            if original_message.startswith("Title:"):
+                title = original_message[6:].strip()
+            else:
+                title = original_message
+        else:
+            # For mock data or plain messages, use as title
+            title = original_message
+            description = ""
+        
+        ticket_dict = {
+            "id": ticket.id,
+            "vehicle_id": ticket.vehicle_id,
+            "driver_id": ticket.driver_id,
+            "operator_id": ticket.operator_id,
+            "assignee_id": ticket.assignee_id,
+            "ticket_category_id": ticket.ticket_category_id,
+            "priority_level_id": ticket.priority_level_id,
+            "status_id": ticket.status_id,
+            "resolution_type_id": ticket.resolution_type_id,
+            "title": title,
+            "description": description,
+            "original_message": ticket.original_message,
+            "description_translated": ticket.description_translated,
+            "ai_suggestion": ticket.ai_suggestion,
+            "resolution_notes": ticket.resolution_notes,
+            "created_at": ticket.created_at,
+            "updated_at": ticket.updated_at,
+            "resolved_at": ticket.resolved_at,
+            "deleted_at": ticket.deleted_at,
+            "is_active": ticket.is_active,
+            # Add the joined data
+            "priority": ticket.priority_level.code if ticket.priority_level else None,
+            "status": ticket.status.name if ticket.status else None,
+            "category": ticket.ticket_category.name if ticket.ticket_category else None,
+            "vehicle": ticket.vehicle.license_plate if ticket.vehicle else None,
+        }
+        result.append(ticket_dict)
+
+    return result
 
 
 @app.get("/priorities", response_model=List[PriorityLevelSchema])
@@ -143,32 +212,52 @@ def update_ticket_status(
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
 
-    if ticket.status_id == data.status_id:
+    # Normalize incoming payloads for compatibility with the frontend.
+    status_id = data.status_id
+    if status_id is None and data.new_status:
+        status = (
+            db.query(TicketStatusModel)
+            .filter(TicketStatusModel.name == data.new_status)
+            .first()
+        )
+        if not status:
+            raise HTTPException(status_code=404, detail=f"Status '{data.new_status}' not found")
+        status_id = status.id
+
+    staff_id = data.staff_id if data.staff_id is not None else data.changed_by_id
+    if staff_id is None:
+        staff_id = 1
+
+    if status_id is None:
+        raise HTTPException(status_code=422, detail="status_id or new_status is required")
+
+    if ticket.status_id == status_id:
         return {"message": "No status change", "ticket_id": ticket_id}
 
     try:
         old_status_id = ticket.status_id
-        ticket.status_id = data.status_id
+        ticket.status_id = status_id
 
         event_payload = {
             "event": "status_change",
             "old_status_id": old_status_id,
-            "new_status_id": data.status_id,
+            "new_status_id": status_id,
         }
 
         history = TicketHistory(
             ticket_id=ticket.id,
-            staff_id=data.staff_id,
-            event_type=json.dumps(event_payload),
+            staff_id=staff_id,
+            event_type_id=2,
+            event_payload=event_payload,
         )
 
         db.add(history)
         db.commit()
 
         return {"message": "Status updated", "ticket_id": ticket.id}
-    except Exception:
+    except Exception as exc:
         db.rollback()
-        raise HTTPException(status_code=400, detail="Could not update ticket status")
+        raise HTTPException(status_code=400, detail=f"Could not update ticket status: {str(exc)}")
 
 
 @app.delete("/tickets/{ticket_id}")

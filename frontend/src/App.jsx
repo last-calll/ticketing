@@ -99,7 +99,8 @@ function App() {
         await fetchAnalytics();
       }
     } catch (err) {
-      alert('Status update failed.');
+      const message = err?.response?.data?.detail || err?.message || 'Unknown error';
+      alert(`Status update failed: ${message}`);
     } finally {
       setUpdatingTicketId(null);
     }
@@ -130,7 +131,7 @@ function App() {
             <button onClick={() => handleDelete(t.id)} className="btn-delete">Delete</button>
           </div>
         </div>
-        <p className="ticket-meta"><strong>Vehicle:</strong> {t.vehicle_id} | <strong>Priority:</strong> {t.priority}</p>
+        <p className="ticket-meta"><strong>Vehicle:</strong> {t.vehicle} | <strong>Priority:</strong> {t.priority}</p>
         
         <div className="status-row">
           <select
