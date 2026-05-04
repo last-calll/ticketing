@@ -2,62 +2,58 @@ import uvicorn
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func
+from sqlalchemy import func, text
 from typing import List
 import json
 from datetime import datetime, timezone
 
 from src.database import engine, get_db
-from src.models import Base, Ticket, Category, TicketHistory, PriorityLevel
+from src.models import (
+    Base,
+    Ticket,
+    TicketCategory,
+    TicketHistory,
+    PriorityLevel,
+    TicketStatus as TicketStatusModel,
+)
 from src.schemas import (
     TicketCreate,
     Ticket as TicketSchema,
-    Category as CategorySchema,
+    TicketCategory as TicketCategorySchema,
     PriorityLevel as PriorityLevelSchema,
     TicketStatusUpdate,
-    AnalyticsSummary
+    AnalyticsSummary,
 )
-from src.models.types import TicketStatus
-
-import os
-import sys
 from dotenv import load_dotenv
-from contextlib import asynccontextmanager
 
 load_dotenv()
 
-# Create tables immediately on start
-Base.metadata.create_all(bind=engine)
 
-def _ensure_schema():
-    """Non-destructive schema tweaks for dev environments (no migrations yet)."""
-    from sqlalchemy import inspect, text
+# Initialize Schemas and Tables
+def _initialize_db():
+    with engine.begin() as conn:
+        conn.execute(text("CREATE SCHEMA IF NOT EXISTS ticketing"))
+        conn.execute(text("CREATE SCHEMA IF NOT EXISTS ai"))
+        conn.execute(text("CREATE SCHEMA IF NOT EXISTS analytics"))
+        conn.execute(text("CREATE SCHEMA IF NOT EXISTS vault"))
 
-    inspector = inspect(engine)
-    table_names = set(inspector.get_table_names())
+    Base.metadata.create_all(bind=engine)
 
-    # `tickets.deleted_at` (soft-delete)
-    if "tickets" in table_names:
-        cols = {c["name"] for c in inspector.get_columns("tickets")}
-        if "deleted_at" not in cols:
-            col_type = "DATETIME" if engine.dialect.name == "sqlite" else "TIMESTAMP"
-            with engine.begin() as conn:
-                conn.execute(text(f"ALTER TABLE tickets ADD COLUMN deleted_at {col_type}"))
-
-
-_ensure_schema()
 
 def _ensure_seed_data():
+    _initialize_db()
     from src.database import SessionLocal
 
     with SessionLocal() as db:
         if db.query(PriorityLevel).count() == 0:
-            db.add_all([
-                PriorityLevel(code="LOW", label="Low", sort_order=10),
-                PriorityLevel(code="MEDIUM", label="Medium", sort_order=20),
-                PriorityLevel(code="HIGH", label="High", sort_order=30),
-                PriorityLevel(code="URGENT", label="Urgent", sort_order=40),
-            ])
+            db.add_all(
+                [
+                    PriorityLevel(code="LOW", label="Low", sort_order=10),
+                    PriorityLevel(code="MEDIUM", label="Medium", sort_order=20),
+                    PriorityLevel(code="HIGH", label="High", sort_order=30),
+                    PriorityLevel(code="URGENT", label="Urgent", sort_order=40),
+                ]
+            )
             db.commit()
 
 
@@ -73,9 +69,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 @app.get("/")
 def root():
     return {"status": "online"}
+
 
 # --- 1. TICKETS ---
 @app.get("/tickets")
@@ -85,48 +83,41 @@ def get_tickets(db: Session = Depends(get_db)):
 
 @app.get("/priorities", response_model=List[PriorityLevelSchema])
 def get_priorities(db: Session = Depends(get_db)):
-    return db.query(PriorityLevel).order_by(PriorityLevel.sort_order.asc(), PriorityLevel.id.asc()).all()
+    return (
+        db.query(PriorityLevel)
+        .order_by(PriorityLevel.sort_order.asc(), PriorityLevel.id.asc())
+        .all()
+    )
+
 
 @app.post("/create-ticket")
 def create_ticket(data: TicketCreate, db: Session = Depends(get_db)):
     try:
-        priority = (
-            db.query(PriorityLevel)
-            .filter(PriorityLevel.code == data.priority)
-            .first()
-        )
-        if not priority:
-            raise HTTPException(status_code=400, detail="Invalid priority")
-
         new_ticket = Ticket(
-            title=data.title,
-            description=data.description,
             vehicle_id=data.vehicle_id,
-            category_id=data.category_id,
-            creator_id=data.creator_id,
-            priority=priority.code,
-            status=TicketStatus.OPEN
+            driver_id=data.driver_id,
+            ticket_category_id=data.ticket_category_id,
+            priority_level_id=data.priority_level_id,
+            status_id=data.status_id,
+            original_message_lang_id=data.original_message_lang_id,
+            original_message=data.original_message,
         )
         db.add(new_ticket)
         db.commit()
         db.refresh(new_ticket)
 
         event_payload = {
-            "event": "created",
-            "ticket_title": new_ticket.title,
+            "event": "ticket_created",
             "vehicle_id": new_ticket.vehicle_id,
-            "category_id": new_ticket.category_id,
-            "priority": new_ticket.priority,
+            "priority_level_id": new_ticket.priority_level_id,
             "old_status": None,
-            "new_status": TicketStatus.OPEN.value,
+            "new_status_id": new_ticket.status_id,
         }
 
         history = TicketHistory(
             ticket_id=new_ticket.id,
-            old_status=None,
-            new_status=TicketStatus.OPEN.value,
             event_type=json.dumps(event_payload),
-            changed_by_id=data.creator_id,
+            staff_id=None,
         )
         db.add(history)
         db.commit()
@@ -138,92 +129,75 @@ def create_ticket(data: TicketCreate, db: Session = Depends(get_db)):
         print(f"DB Error: {e}")
         raise HTTPException(status_code=400, detail="Could not create ticket")
 
+
 @app.patch("/tickets/{ticket_id}/status")
-def update_ticket_status(ticket_id: int, data: TicketStatusUpdate, db: Session = Depends(get_db)):
+def update_ticket_status(
+    ticket_id: int, data: TicketStatusUpdate, db: Session = Depends(get_db)
+):
     ticket = (
         db.query(Ticket)
-        .options(joinedload(Ticket.category))
+        .options(joinedload(Ticket.ticket_category))
         .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
         .first()
     )
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
 
-    old_status = ticket.status.value if hasattr(ticket.status, "value") else str(ticket.status)
-    new_status = data.new_status.value
-
-    if old_status == new_status:
+    if ticket.status_id == data.status_id:
         return {"message": "No status change", "ticket_id": ticket_id}
 
     try:
-        ticket.status = data.new_status
+        old_status_id = ticket.status_id
+        ticket.status_id = data.status_id
 
         event_payload = {
             "event": "status_change",
-            "ticket_title": ticket.title,
-            "vehicle_id": ticket.vehicle_id,
-            "category_id": ticket.category_id,
-            "category_name": ticket.category.name if ticket.category else None,
-            "priority": ticket.priority,
-            "old_status": old_status,
-            "new_status": new_status,
+            "old_status_id": old_status_id,
+            "new_status_id": data.status_id,
         }
 
         history = TicketHistory(
             ticket_id=ticket.id,
-            changed_by_id=data.changed_by_id,
-            old_status=old_status,
-            new_status=new_status,
+            staff_id=data.staff_id,
             event_type=json.dumps(event_payload),
         )
 
         db.add(history)
         db.commit()
 
-        return {"message": "Status updated", "ticket_id": ticket.id, "old_status": old_status, "new_status": new_status}
+        return {"message": "Status updated", "ticket_id": ticket.id}
     except Exception:
         db.rollback()
         raise HTTPException(status_code=400, detail="Could not update ticket status")
 
 
 @app.delete("/tickets/{ticket_id}")
-def delete_ticket(ticket_id: int, changed_by_id: int = 1, db: Session = Depends(get_db)):
-    ticket = db.query(Ticket).filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None)).first()
+def delete_ticket(
+    ticket_id: int, changed_by_id: int = 1, db: Session = Depends(get_db)
+):
+    ticket = (
+        db.query(Ticket)
+        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .first()
+    )
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
 
     try:
         ticket.deleted_at = datetime.utcnow()
 
-        event_payload = {
-            "event": "deleted",
-            "ticket_title": ticket.title,
-            "vehicle_id": ticket.vehicle_id,
-            "category_id": ticket.category_id,
-            "priority": ticket.priority,
-            "old_status": ticket.status.value if hasattr(ticket.status, "value") else str(ticket.status),
-            "new_status": None,
-        }
-
-        history = TicketHistory(
-            ticket_id=ticket.id,
-            old_status=event_payload["old_status"],
-            new_status=event_payload["old_status"],
-            event_type=json.dumps(event_payload),
-            changed_by_id=changed_by_id,
-        )
-        db.add(history)
         db.commit()
         return {"message": "Ticket deleted", "ticket_id": ticket.id}
     except Exception:
         db.rollback()
         raise HTTPException(status_code=400, detail="Could not delete ticket")
 
+
 @app.get("/ticket-history")
 def get_ticket_history(db: Session = Depends(get_db)):
     rows = (
         db.query(TicketHistory)
-        .options(joinedload(TicketHistory.ticket).joinedload(Ticket.category))
+        .options(joinedload(TicketHistory.ticket).joinedload(Ticket.ticket_category))
         .order_by(TicketHistory.created_at.desc())
         .all()
     )
@@ -242,83 +216,99 @@ def get_ticket_history(db: Session = Depends(get_db)):
         category_name = None
         if payload and payload.get("category_name"):
             category_name = payload.get("category_name")
-        elif row.ticket and row.ticket.category:
-            category_name = row.ticket.category.name
+        elif row.ticket and row.ticket.ticket_category:
+            category_name = row.ticket.ticket_category.name
 
-        result.append({
-            "id": row.id,
-            "ticket_id": row.ticket_id,
-            "changed_by_id": row.changed_by_id,
-            "old_status": row.old_status,
-            "new_status": row.new_status,
-            "event": payload.get("event") if payload else row.event_type,
-            "ticket_title": payload.get("ticket_title") if payload else (row.ticket.title if row.ticket else None),
-            "vehicle_id": payload.get("vehicle_id") if payload else (row.ticket.vehicle_id if row.ticket else None),
-            "category_id": payload.get("category_id") if payload else (row.ticket.category_id if row.ticket else None),
-            "category_name": category_name,
-            "priority": payload.get("priority") if payload else (row.ticket.priority if row.ticket else None),
-            "created_at": row.created_at,
-        })
+        result.append(
+            {
+                "id": row.id,
+                "ticket_id": row.ticket_id,
+                "changed_by_id": row.changed_by_id,
+                "old_status": row.old_status,
+                "new_status": row.new_status,
+                "event": payload.get("event") if payload else row.event_type,
+                "ticket_title": payload.get("ticket_title")
+                if payload
+                else (row.ticket.title if row.ticket else None),
+                "vehicle_id": payload.get("vehicle_id")
+                if payload
+                else (row.ticket.vehicle_id if row.ticket else None),
+                "category_id": payload.get("category_id")
+                if payload
+                else (row.ticket.category_id if row.ticket else None),
+                "category_name": category_name,
+                "priority": payload.get("priority")
+                if payload
+                else (row.ticket.priority if row.ticket else None),
+                "created_at": row.created_at,
+            }
+        )
 
     return result
 
+
 # --- 2. CATEGORIES ---
-@app.get("/categories", response_model=List[CategorySchema])
+@app.get("/categories", response_model=List[TicketCategorySchema])
 def get_categories(db: Session = Depends(get_db)):
-    return db.query(Category).all()
+    return db.query(TicketCategory).all()
+
 
 # Logic for Managers
 @app.get("/analytics/summary", response_model=AnalyticsSummary)
 def get_analytics_summary(db: Session = Depends(get_db)):
     try:
-
-        
-        # 1. Categories Breakdown
+        # 1. Overall Categories Breakdown
         category_stats = (
-            db.query(Category.name, func.count(Ticket.id))
-            .join(Ticket, Ticket.category_id == Category.id)
-            .group_by(Category.name)
+            db.query(TicketCategory.name, func.count(Ticket.id))
+            .join(Ticket, Ticket.ticket_category_id == TicketCategory.id)
+            .group_by(TicketCategory.name)
             .all()
         )
 
-        # Current Month ONLY - Solved tickets
+        # 2. This Month Categories Breakdown
         now = datetime.now(timezone.utc)
         first_of_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        
+
         current_month_stats = (
-            db.query(Category.name, func.count(Ticket.id))
-            .join(Ticket, Ticket.category_id == Category.id)
-            .filter(Ticket.created_at >= first_of_month, Ticket.status == TicketStatus.CLOSED)
-            .group_by(Category.name)
+            db.query(TicketCategory.name, func.count(Ticket.id))
+            .join(Ticket, Ticket.ticket_category_id == TicketCategory.id)
+            .filter(Ticket.created_at >= first_of_month)
+            .group_by(TicketCategory.name)
             .all()
         )
 
-        # 2. Status Breakdown (Handling Enum to String conversion)
+        # 3. Status Breakdown
         status_stats = (
-            db.query(Ticket.status, func.count(Ticket.id))
-            .group_by(Ticket.status)
+            db.query(TicketStatusModel.name, func.count(Ticket.id))
+            .join(Ticket, Ticket.status_id == TicketStatusModel.id)
+            .group_by(TicketStatusModel.name)
             .all()
         )
 
-        # 3. Monthly stats (Python-side grouping to avoid SQL syntax errors)
-        all_tickets = db.query(Ticket.created_at, Ticket.status).all()
-        monthly_map = {}
-        for t in all_tickets:
-            # Only count as 'solved' if status is CLOSED
-            status_str = t.status.value if hasattr(t.status, 'value') else str(t.status)
-            if status_str == "CLOSED":
-                month = t.created_at.strftime('%Y-%m')
-                monthly_map[month] = monthly_map.get(month, 0) + 1
+        # 4. Monthly Solved History
+        solved_history = (
+            db.query(
+                func.to_char(Ticket.resolved_at, "YYYY-MM").label("month"),
+                func.count(Ticket.id).label("count"),
+            )
+            .join(TicketStatusModel, Ticket.status_id == TicketStatusModel.id)
+            .filter(TicketStatusModel.name == "CLOSED", Ticket.resolved_at.isnot(None))
+            .group_by("month")
+            .all()
+        )
+
+        monthly_map = {row.month: row.count for row in solved_history if row.month}
 
         return {
             "categories": {name: count for name, count in category_stats},
             "categories_monthly": {name: count for name, count in current_month_stats},
-            "statuses": { (s.value if hasattr(s, 'value') else str(s)): c for s, c in status_stats },
-            "monthly_solved": monthly_map
+            "statuses": {name: count for name, count in status_stats},
+            "monthly_solved": monthly_map,
         }
     except Exception as e:
         print(f"CRITICAL ERROR: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
 
 if __name__ == "__main__":
     uvicorn.run("src.main:app", host="0.0.0.0", port=8000, reload=True)

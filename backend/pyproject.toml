@@ -13,6 +13,7 @@ dependencies = [
     "dotenv>=0.9.9",
     "litellm>=1.83.10",
     "aiogram>=3.27.0",
+    "pgvector>=0.4.2",
 ]
 
 [dependency-groups]
