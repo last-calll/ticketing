@@ -27,16 +27,21 @@ function App() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [categoryView, setCategoryView] = useState('overall');
+  const [expandedTicketId, setExpandedTicketId] = useState(null);
+  const [comments, setComments] = useState([]);
+  const [newComment, setNewComment] = useState('');
+  const [editingCommentId, setEditingCommentId] = useState(null);
+  const [editingCommentBody, setEditingCommentBody] = useState('');
 
   const refreshTickets = async () => {
     try {
       const res = await api.get('/tickets');
       setTickets(res.data);
-      
+
       // Initialize status drafts
       const drafts = {};
       res.data.forEach((ticket) => {
-        drafts[ticket.id] = ticket.status;
+        drafts[ticket.id] = ticket.status?.name;
       });
       setStatusDrafts(drafts);
     } catch (err) {
@@ -86,13 +91,13 @@ function App() {
 
   const handleStatusUpdate = async (ticket) => {
     const newStatus = statusDrafts[ticket.id];
-    if (newStatus === ticket.status) return;
+    if (newStatus === ticket.status?.name) return;
 
     try {
       setUpdatingTicketId(ticket.id);
       await api.patch(`/tickets/${ticket.id}/status`, {
-        new_status: newStatus,
-        changed_by_id: 1, // Placeholder for Manager/Operator ID
+        status: newStatus,
+        staff_id: 1, // Placeholder for Manager/Operator ID
       });
       await refreshTickets();
       if (role === 'MANAGER') {
@@ -106,43 +111,98 @@ function App() {
     }
   };
 
+  const toggleComments = async (ticketId) => {
+    if (expandedTicketId === ticketId) {
+      setExpandedTicketId(null);
+      setComments([]);
+    } else {
+      setExpandedTicketId(ticketId);
+      try {
+        setEditingCommentId(null);
+        setEditingCommentBody('');
+        const res = await api.get(`/tickets/${ticketId}/comments`);
+        setComments(res.data);
+      } catch (err) {
+        console.error("Error fetching comments:", err);
+      }
+    }
+  };
+
+  const handleAddComment = async (ticketId) => {
+    if (!newComment.trim()) return;
+    try {
+      const res = await api.post(`/tickets/${ticketId}/comments`, {
+        body: newComment,
+        staff_id: 1, // Placeholder for manager/operator
+      });
+      setComments([...comments, res.data]);
+      setNewComment('');
+    } catch (err) {
+      alert('Failed to add comment.');
+    }
+  };
+
+  const handleEditComment = async (ticketId, commentId) => {
+    try {
+      const res = await api.patch(`/tickets/${ticketId}/comments/${commentId}`, { body: editingCommentBody });
+      setComments(comments.map(c => c.id === commentId ? res.data : c));
+      setEditingCommentId(null);
+      setEditingCommentBody('');
+    } catch (err) {
+      alert('Failed to edit comment.');
+    }
+  };
+
+  const handleDeleteComment = async (ticketId, commentId) => {
+    if (!window.confirm('Delete this comment?')) return;
+    try {
+      await api.delete(`/tickets/${ticketId}/comments/${commentId}`);
+      setComments(comments.filter(c => c.id !== commentId));
+      // Also clean up local ticket cache manually so it reflects right away without refresh
+      setTickets(tickets.map(t => t.id === ticketId ? { ...t, comments: (t.comments || []).filter(c => c.id !== commentId) } : t));
+    } catch (err) {
+      alert('Failed to delete comment.');
+    }
+  };
+
   const displayedTickets = tickets.filter((t) => {
     if (searchTerm && !t.vehicle_id.toLowerCase().includes(searchTerm.toLowerCase())) return false;
-    if (priorityFilter && t.priority !== priorityFilter) return false;
-    if (statusFilter && t.status !== statusFilter) return false;
+    if (priorityFilter && t.priority?.code !== priorityFilter) return false;
+    if (statusFilter && t.status?.name !== statusFilter) return false;
     if (dateFrom && new Date(t.created_at) < new Date(dateFrom)) return false;
     if (dateTo && new Date(t.created_at) > new Date(dateTo)) return false;
     return true;
   });
 
-  const urgentTickets = displayedTickets.filter(t => t.priority === 'URGENT' || t.priority === 'HIGH');
-  const regularTickets = displayedTickets.filter(t => t.priority !== 'URGENT' && t.priority !== 'HIGH');
+  const urgentTickets = displayedTickets.filter(t => t.priority?.code === 'URGENT' || t.priority?.code === 'HIGH');
+  const regularTickets = displayedTickets.filter(t => t.priority?.code !== 'URGENT' && t.priority?.code !== 'HIGH');
 
   const renderTicketCard = (t) => {
-    const priorityClass = (t.priority === 'HIGH' || t.priority === 'URGENT') ? 'high-priority' : 'low-priority';
-    const availableOptions = statusFlow[t.status] || [];
+    const priorityClass = (t.priority?.code === 'HIGH' || t.priority?.code === 'URGENT') ? 'high-priority' : 'low-priority';
+    const currentStatus = t.status?.name;
+    const availableOptions = statusFlow[currentStatus] || [];
 
     return (
       <div key={t.id} className={`ticket-item ${priorityClass}`}>
         <div className="ticket-header">
           <span className="ticket-title">{t.title}</span>
           <div className="header-actions">
-            <span className="badge">{t.status}</span>
+            <span className="badge">{currentStatus}</span>
             <button onClick={() => handleDelete(t.id)} className="btn-delete">Delete</button>
           </div>
         </div>
-        <p className="ticket-meta"><strong>Vehicle:</strong> {t.vehicle} | <strong>Priority:</strong> {t.priority}</p>
-        
+        <p className="ticket-meta"><strong>Vehicle:</strong> {t.vehicle_id} | <strong>Priority:</strong> {t.priority?.label}</p>
+
         <div className="status-row">
           <select
-            value={statusDrafts[t.id] || t.status}
+            value={statusDrafts[t.id] || currentStatus}
             onChange={(e) => setStatusDrafts({ ...statusDrafts, [t.id]: e.target.value })}
           >
-            <option value={t.status}>{t.status} (Current)</option>
+            <option value={currentStatus}>{currentStatus} (Current)</option>
             {availableOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
           </select>
-          <button 
-            className="btn-status" 
+          <button
+            className="btn-status"
             onClick={() => handleStatusUpdate(t)}
             disabled={updatingTicketId === t.id}
           >
@@ -150,6 +210,54 @@ function App() {
           </button>
         </div>
         <p className="ticket-desc">{t.description}</p>
+
+        <div className="ticket-actions" style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #eee' }}>
+          <button onClick={() => toggleComments(t.id)} className="btn-status">
+            {expandedTicketId === t.id ? 'Hide Comments' : 'View Comments'}
+          </button>
+        </div>
+
+        {expandedTicketId === t.id && (
+          <div className="comments-section" style={{ marginTop: '15px', padding: '10px', backgroundColor: '#f9fafb', borderRadius: '6px' }}>
+            <h4 style={{ margin: '0 0 10px 0' }}>Comments</h4>
+            <div className="comments-list" style={{ marginBottom: '10px', maxHeight: '150px', overflowY: 'auto' }}>
+              {comments.length === 0 ? <p style={{ fontSize: '0.9em', color: '#666' }}>No comments yet.</p> : comments.map(c => (
+                <div key={c.id} className="comment-item" style={{ marginBottom: '8px', paddingBottom: '8px', borderBottom: '1px solid #ddd' }}>
+
+                  {editingCommentId === c.id ? (
+                    <div style={{ display: 'flex', gap: '5px', marginTop: '5px' }}>
+                      <input
+                        type="text"
+                        value={editingCommentBody}
+                        onChange={(e) => setEditingCommentBody(e.target.value)}
+                        style={{ flex: 1, padding: '4px', borderRadius: '4px', border: '1px solid #ccc' }}
+                      />
+                      <button onClick={() => handleEditComment(t.id, c.id)} className="btn-mini">Save</button>
+                      <button onClick={() => setEditingCommentId(null)} className="btn-mini" style={{ background: '#999' }}>Cancel</button>
+                    </div>
+                  ) : (
+                    <>
+                      <strong style={{ fontSize: '0.85em', color: '#4a90e2' }}>Staff {c.staff_id}:</strong>
+                      <span style={{ fontSize: '0.9em', marginLeft: '5px' }}>{c.body}</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px' }}>
+                        <div style={{ fontSize: '0.75em', color: '#999' }}>{new Date(c.created_at).toLocaleString()}</div>
+                        <div style={{ display: 'flex', gap: '5px' }}>
+                          <button onClick={() => { setEditingCommentId(c.id); setEditingCommentBody(c.body); }} className="btn-mini" style={{ padding: '2px 5px', fontSize: '0.75rem', background: 'transparent', color: '#4a90e2', border: '1px solid #4a90e2' }}>Edit</button>
+                          <button onClick={() => handleDeleteComment(t.id, c.id)} className="btn-mini" style={{ padding: '2px 5px', fontSize: '0.75rem', background: 'transparent', color: '#d9534f', border: '1px solid #d9534f' }}>Delete</button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="add-comment" style={{ display: 'flex', gap: '10px' }}>
+              <input type="text" value={newComment} onChange={(e) => setNewComment(e.target.value)} placeholder="Add a note..." style={{ flex: 1, padding: '6px', borderRadius: '4px', border: '1px solid #ccc' }} />
+              <button onClick={() => handleAddComment(t.id)} className="btn-status">Submit</button>
+            </div>
+          </div>
+        )}
+
       </div>
     );
   };
@@ -170,7 +278,7 @@ function App() {
       {role === 'MANAGER' && analytics && (
         <section className="manager-dashboard-v2">
           <div className="analytics-grid">
-            
+
             {/* CARD 1: Quick Stats */}
             <div className="stat-card highlights">
               <div className="mini-stat">
@@ -188,12 +296,12 @@ function App() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
                 <h3 style={{ margin: 0 }}>Problem Categories</h3>
                 <div className="chart-toggle">
-                  <button 
-                    className={categoryView === 'overall' ? 'active-mini' : 'btn-mini'} 
+                  <button
+                    className={categoryView === 'overall' ? 'active-mini' : 'btn-mini'}
                     onClick={() => setCategoryView('overall')}
                   >Overall</button>
-                  <button 
-                    className={categoryView === 'monthly' ? 'active-mini' : 'btn-mini'} 
+                  <button
+                    className={categoryView === 'monthly' ? 'active-mini' : 'btn-mini'}
                     onClick={() => setCategoryView('monthly')}
                   >This Month</button>
                 </div>
@@ -202,13 +310,13 @@ function App() {
               {analytics && (
                 <Bar
                   data={{
-                    labels: categoryView === 'overall' 
-                      ? Object.keys(analytics.categories || {}) 
+                    labels: categoryView === 'overall'
+                      ? Object.keys(analytics.categories || {})
                       : Object.keys(analytics.categories_monthly || {}),
                     datasets: [{
                       label: categoryView === 'overall' ? 'Total Tickets' : 'Tickets (Current Month)',
-                      data: categoryView === 'overall' 
-                        ? Object.values(analytics.categories || {}) 
+                      data: categoryView === 'overall'
+                        ? Object.values(analytics.categories || {})
                         : Object.values(analytics.categories_monthly || {}),
                       backgroundColor: categoryView === 'overall' ? '#4a90e2' : '#f5a623', // Blue for overall, Orange for monthly
                     }]
@@ -258,11 +366,11 @@ function App() {
       <section className="list-section">
         <div className="list-header-row">
           <h2>Ticket Queue</h2>
-          <input 
-            type="text" 
-            placeholder="Search Vehicle ID..." 
+          <input
+            type="text"
+            placeholder="Search Vehicle ID..."
             className="search-input"
-            onChange={(e) => setSearchTerm(e.target.value)} 
+            onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
 

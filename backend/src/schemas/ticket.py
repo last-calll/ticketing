@@ -14,6 +14,15 @@ class CommentSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class CommentCreate(BaseModel):
+    body: str
+    staff_id: int
+
+
+class CommentUpdate(BaseModel):
+    body: str
+
+
 class HistorySchema(BaseModel):
     id: int
     ticket_id: int
@@ -46,10 +55,50 @@ class TicketCreate(BaseModel):
 
 
 class TicketStatusUpdate(BaseModel):
-    status_id: Optional[int] = None
-    new_status: Optional[str] = None
-    staff_id: Optional[int] = None
-    changed_by_id: Optional[int] = None
+    status: str
+    staff_id: int
+
+
+class TicketUpdate(BaseModel):
+    ticket_category_id: Optional[int] = None
+    priority_level_id: Optional[int] = None
+    resolution_type_id: Optional[int] = None
+    description_translated: Optional[str] = None
+    ai_suggestion: Optional[str] = None
+    resolution_notes: Optional[str] = None
+
+
+class TicketAssignment(BaseModel):
+    assignee_id: int
+
+
+class TicketResolve(BaseModel):
+    resolution_type_id: int
+    resolution_notes: str
+    staff_id: int
+
+
+# --- Output Nested Schemas ---
+class TicketCategory(BaseModel):
+    id: int
+    name: str
+    description: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PriorityLevel(BaseModel):
+    id: int
+    code: str
+    label: str
+    sort_order: int
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TicketStatus(BaseModel):
+    id: int
+    name: str
+    description: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
 
 
 # --- Output Schema ---
@@ -64,26 +113,16 @@ class Ticket(BaseModel):
     status_id: int
     resolution_type_id: Optional[int]
     original_message: str
+    title: Optional[str] = None
+    priority: Optional[PriorityLevel] = None
+    status: Optional[TicketStatus] = None
+    category: Optional[TicketCategory] = None
     description_translated: Optional[str]
     ai_suggestion: Optional[str]
     resolution_notes: Optional[str]
     created_at: datetime
     updated_at: datetime
-    model_config = ConfigDict(from_attributes=True)
-
-
-class TicketCategory(BaseModel):
-    id: int
-    name: str
-    description: Optional[str]
-    model_config = ConfigDict(from_attributes=True)
-
-
-class PriorityLevel(BaseModel):
-    id: int
-    code: str
-    label: str
-    sort_order: int
+    comments: Optional[List[CommentSchema]] = []
     model_config = ConfigDict(from_attributes=True)
 
 

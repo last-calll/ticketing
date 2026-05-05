@@ -1,28 +1,39 @@
 import uvicorn
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, status, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func, text
-from typing import List
+from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy import func, text, or_
+from typing import List, Optional
 import json
 from datetime import datetime, timezone
 
-from src.database import engine, get_db
+from src.database import engine, get_db, SessionLocal
 from src.models import (
     Base,
     Ticket,
-    TicketCategory,
+    TicketCategory as TicketCategoryModel,
     TicketHistory,
     PriorityLevel,
     TicketStatus as TicketStatusModel,
+    Driver,
+    Staff,
+    Vehicle,
+    Comment,
 )
+from src.models.lookups import Language, ResolutionType
+from src.models.user import StaffPII, DriverPII
 from src.schemas import (
     TicketCreate,
-    Ticket as TicketSchema,
-    TicketCategory as TicketCategorySchema,
-    PriorityLevel as PriorityLevelSchema,
+    TicketUpdate,
     TicketStatusUpdate,
+    TicketResolve,
+    TicketAssignment,
+    Ticket as TicketSchema,
+    DriverCreate,
     AnalyticsSummary,
+    CommentSchema,
+    CommentCreate,
+    CommentUpdate,
 )
 from dotenv import load_dotenv
 
@@ -42,10 +53,9 @@ def _initialize_db():
 
 def _ensure_seed_data():
     _initialize_db()
-    from src.database import SessionLocal
-
     with SessionLocal() as db:
         if db.query(PriorityLevel).count() == 0:
+            # Note: This is a fallback; primary seeding should be via the SQL dump
             db.add_all(
                 [
                     PriorityLevel(code="LOW", label="Low", sort_order=10),
@@ -60,14 +70,44 @@ def _ensure_seed_data():
 _ensure_seed_data()
 
 app = FastAPI(title="Logistics Ticketing")
-
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _prepare_ticket_response(ticket: Ticket) -> dict:
+    """Helper to inject labels into the Ticket schema from relationships."""
+    data = {
+        column.name: getattr(ticket, column.name) for column in ticket.__table__.columns
+    }
+
+    data["priority"] = ticket.priority_level
+    data["status"] = ticket.status
+    data["category"] = ticket.ticket_category
+
+    # Parse title/description logic for display if needed
+    if not data.get("title") and ticket.original_message:
+        data["title"] = ticket.original_message.split("\n")[0][:50]
+
+    if hasattr(ticket, "comments"):
+        data["comments"] = [
+            {
+                "id": c.id,
+                "ticket_id": c.ticket_id,
+                "staff_id": c.staff_id,
+                "body": c.body,
+                "created_at": c.created_at,
+                "updated_at": c.updated_at,
+            }
+            for c in ticket.comments
+            if c.deleted_at is None
+        ]
+
+    return TicketSchema(**data).model_dump()
 
 
 @app.get("/")
@@ -76,90 +116,52 @@ def root():
 
 
 # --- 1. TICKETS ---
-@app.get("/tickets")
-def get_tickets(db: Session = Depends(get_db)):
-    tickets = (
+@app.get("/categories")
+def list_categories(db: Session = Depends(get_db)):
+    return db.query(TicketCategoryModel).all()
+
+
+@app.get("/priorities")
+def list_priorities(db: Session = Depends(get_db)):
+    return db.query(PriorityLevel).order_by(PriorityLevel.sort_order).all()
+
+
+@app.get("/tickets", response_model=List[TicketSchema])
+def list_tickets(
+    unassigned: bool = False,
+    assignee_id: Optional[int] = None,
+    status_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+):
+    query = (
         db.query(Ticket)
         .options(
             joinedload(Ticket.priority_level),
             joinedload(Ticket.status),
             joinedload(Ticket.ticket_category),
-            joinedload(Ticket.vehicle),
+            selectinload(Ticket.comments),
         )
         .filter(Ticket.deleted_at.is_(None))
-        .all()
     )
 
-    # Transform to include the joined data
+    if unassigned:
+        query = query.filter(Ticket.assignee_id.is_(None))
+    elif assignee_id:
+        query = query.filter(Ticket.assignee_id == assignee_id)
+
+    if status_id:
+        query = query.filter(Ticket.status_id == status_id)
+
+    tickets = query.order_by(Ticket.created_at.desc()).all()
+
     result = []
     for ticket in tickets:
-        # Parse title and description from original_message
-        original_message = ticket.original_message or ""
-        title = ""
-        description = ""
-        
-        if "\nDescription:" in original_message:
-            parts = original_message.split("\nDescription:", 1)
-            if len(parts) == 2:
-                title_part = parts[0]
-                description = parts[1].strip()
-                if title_part.startswith("Title:"):
-                    title = title_part[6:].strip()
-                else:
-                    title = title_part.strip()
-        elif "Title:" in original_message:
-            # Handle case where there's Title: but no Description:
-            if original_message.startswith("Title:"):
-                title = original_message[6:].strip()
-            else:
-                title = original_message
-        else:
-            # For mock data or plain messages, use as title
-            title = original_message
-            description = ""
-        
-        ticket_dict = {
-            "id": ticket.id,
-            "vehicle_id": ticket.vehicle_id,
-            "driver_id": ticket.driver_id,
-            "operator_id": ticket.operator_id,
-            "assignee_id": ticket.assignee_id,
-            "ticket_category_id": ticket.ticket_category_id,
-            "priority_level_id": ticket.priority_level_id,
-            "status_id": ticket.status_id,
-            "resolution_type_id": ticket.resolution_type_id,
-            "title": title,
-            "description": description,
-            "original_message": ticket.original_message,
-            "description_translated": ticket.description_translated,
-            "ai_suggestion": ticket.ai_suggestion,
-            "resolution_notes": ticket.resolution_notes,
-            "created_at": ticket.created_at,
-            "updated_at": ticket.updated_at,
-            "resolved_at": ticket.resolved_at,
-            "deleted_at": ticket.deleted_at,
-            "is_active": ticket.is_active,
-            # Add the joined data
-            "priority": ticket.priority_level.code if ticket.priority_level else None,
-            "status": ticket.status.name if ticket.status else None,
-            "category": ticket.ticket_category.name if ticket.ticket_category else None,
-            "vehicle": ticket.vehicle.license_plate if ticket.vehicle else None,
-        }
-        result.append(ticket_dict)
+        result.append(_prepare_ticket_response(ticket))
 
     return result
 
 
-@app.get("/priorities", response_model=List[PriorityLevelSchema])
-def get_priorities(db: Session = Depends(get_db)):
-    return (
-        db.query(PriorityLevel)
-        .order_by(PriorityLevel.sort_order.asc(), PriorityLevel.id.asc())
-        .all()
-    )
-
-
-@app.post("/create-ticket")
+@app.post("/tickets", response_model=TicketSchema, status_code=status.HTTP_201_CREATED)
 def create_ticket(data: TicketCreate, db: Session = Depends(get_db)):
     try:
         new_ticket = Ticket(
@@ -172,31 +174,77 @@ def create_ticket(data: TicketCreate, db: Session = Depends(get_db)):
             original_message=data.original_message,
         )
         db.add(new_ticket)
-        db.commit()
-        db.refresh(new_ticket)
-
-        event_payload = {
-            "event": "ticket_created",
-            "vehicle_id": new_ticket.vehicle_id,
-            "priority_level_id": new_ticket.priority_level_id,
-            "old_status": None,
-            "new_status_id": new_ticket.status_id,
-        }
+        db.flush()
 
         history = TicketHistory(
             ticket_id=new_ticket.id,
-            event_type=json.dumps(event_payload),
-            staff_id=None,
+            event_type_id=1,  # TICKET_CREATED
+            event_payload={"info": "Initial report from system"},
         )
         db.add(history)
         db.commit()
+        db.refresh(new_ticket)
 
-        return {"message": "Success", "id": new_ticket.id}
-
+        # Reload with relationships for schema labels
+        ticket = (
+            db.query(Ticket)
+            .options(
+                joinedload(Ticket.priority_level),
+                joinedload(Ticket.status),
+                joinedload(Ticket.ticket_category),
+            )
+            .get(new_ticket.id)
+        )
+        return _prepare_ticket_response(ticket)
     except Exception as e:
         db.rollback()
-        print(f"DB Error: {e}")
-        raise HTTPException(status_code=400, detail="Could not create ticket")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@app.get("/tickets/{ticket_id}")
+def get_ticket(ticket_id: int, db: Session = Depends(get_db)):
+    ticket = (
+        db.query(Ticket)
+        .options(
+            joinedload(Ticket.priority_level),
+            joinedload(Ticket.status),
+            joinedload(Ticket.ticket_category),
+            selectinload(Ticket.comments),
+        )
+        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .first()
+    )
+    if not ticket:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
+        )
+    return _prepare_ticket_response(ticket)
+
+
+@app.patch("/tickets/{ticket_id}", response_model=TicketSchema)
+def update_ticket(ticket_id: int, data: TicketUpdate, db: Session = Depends(get_db)):
+    ticket = (
+        db.query(Ticket)
+        .options(
+            joinedload(Ticket.priority_level),
+            joinedload(Ticket.status),
+            joinedload(Ticket.ticket_category),
+        )
+        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .first()
+    )
+    if not ticket:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
+        )
+
+    update_data = data.model_dump(exclude_unset=True)
+    for key, value in update_data.items():
+        setattr(ticket, key, value)
+
+    db.commit()
+    db.refresh(ticket)
+    return _prepare_ticket_response(ticket)
 
 
 @app.patch("/tickets/{ticket_id}/status")
@@ -205,64 +253,204 @@ def update_ticket_status(
 ):
     ticket = (
         db.query(Ticket)
-        .options(joinedload(Ticket.ticket_category))
         .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
         .first()
     )
     if not ticket:
-        raise HTTPException(status_code=404, detail="Ticket not found")
-
-    # Normalize incoming payloads for compatibility with the frontend.
-    status_id = data.status_id
-    if status_id is None and data.new_status:
-        status = (
-            db.query(TicketStatusModel)
-            .filter(TicketStatusModel.name == data.new_status)
-            .first()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
         )
-        if not status:
-            raise HTTPException(status_code=404, detail=f"Status '{data.new_status}' not found")
-        status_id = status.id
 
-    staff_id = data.staff_id if data.staff_id is not None else data.changed_by_id
-    if staff_id is None:
-        staff_id = 1
+    status_obj = (
+        db.query(TicketStatusModel)
+        .filter(TicketStatusModel.name == data.status)
+        .first()
+    )
+    if not status_obj:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid status"
+        )
 
-    if status_id is None:
-        raise HTTPException(status_code=422, detail="status_id or new_status is required")
+    status_id = status_obj.id
+    old_status = ticket.status_id
+    ticket.status_id = status_id
+    if status_id in (3, 4):  # RESOLVED or CLOSED
+        ticket.resolved_at = ticket.resolved_at or datetime.now(timezone.utc)
 
-    if ticket.status_id == status_id:
-        return {"message": "No status change", "ticket_id": ticket_id}
+    history = TicketHistory(
+        ticket_id=ticket.id,
+        staff_id=data.staff_id,
+        event_type_id=2,  # STATUS_CHANGED
+        event_payload={"old_status_id": old_status, "new_status_id": status_id},
+    )
+    db.add(history)
+    db.commit()
+    db.refresh(ticket)
+
+    return _prepare_ticket_response(ticket)
+
+
+@app.patch("/tickets/{ticket_id}/assign")
+def assign_ticket(
+    ticket_id: int, data: TicketAssignment, db: Session = Depends(get_db)
+):
+    ticket = (
+        db.query(Ticket)
+        .options(
+            joinedload(Ticket.priority_level),
+            joinedload(Ticket.status),
+            joinedload(Ticket.ticket_category),
+        )
+        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .first()
+    )
+    if not ticket:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
+        )
+
+    staff = (
+        db.query(Staff)
+        .filter(Staff.id == data.assignee_id, Staff.is_active.is_(True))
+        .first()
+    )
+    if not staff:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Staff member not found or inactive",
+        )
 
     try:
-        old_status_id = ticket.status_id
-        ticket.status_id = status_id
-
-        event_payload = {
-            "event": "status_change",
-            "old_status_id": old_status_id,
-            "new_status_id": status_id,
-        }
+        old_assignee = ticket.assignee_id
+        ticket.assignee_id = data.assignee_id
 
         history = TicketHistory(
-            ticket_id=ticket.id,
-            staff_id=staff_id,
-            event_type_id=2,
-            event_payload=event_payload,
+            ticket_id=ticket_id,
+            event_type_id=4,  # ASSIGNED
+            event_payload={
+                "old_assignee": old_assignee,
+                "new_assignee": data.assignee_id,
+            },
         )
-
         db.add(history)
         db.commit()
-
-        return {"message": "Status updated", "ticket_id": ticket.id}
-    except Exception as exc:
+        db.refresh(ticket)
+        return _prepare_ticket_response(ticket)
+    except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=400, detail=f"Could not update ticket status: {str(exc)}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-@app.delete("/tickets/{ticket_id}")
-def delete_ticket(
-    ticket_id: int, changed_by_id: int = 1, db: Session = Depends(get_db)
+@app.patch("/tickets/{ticket_id}/resolve", response_model=TicketSchema)
+def resolve_ticket(ticket_id: int, data: TicketResolve, db: Session = Depends(get_db)):
+    ticket = (
+        db.query(Ticket)
+        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .first()
+    )
+    if not ticket:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
+        )
+
+    old_status = ticket.status_id
+
+    ticket.resolution_type_id = data.resolution_type_id
+    ticket.resolution_notes = data.resolution_notes
+    ticket.status_id = 3  # Set to RESOLVED automatically
+    ticket.resolved_at = datetime.now(timezone.utc)
+
+    history = TicketHistory(
+        ticket_id=ticket.id,
+        staff_id=data.staff_id,
+        event_type_id=2,  # STATUS_CHANGED
+        event_payload={
+            "old_status_id": old_status,
+            "new_status_id": 3,
+            "action": "RESOLVED",
+        },
+    )
+    db.add(history)
+    db.commit()
+    db.refresh(ticket)
+
+    # Reload relationships for nested schema formatting
+    return _prepare_ticket_response(
+        db.query(Ticket)
+        .options(
+            joinedload(Ticket.priority_level),
+            joinedload(Ticket.status),
+            joinedload(Ticket.ticket_category),
+        )
+        .get(ticket.id)
+    )
+
+
+@app.delete("/tickets/{ticket_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_ticket(ticket_id: int, db: Session = Depends(get_db)):
+    ticket = (
+        db.query(Ticket)
+        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .first()
+    )
+    if not ticket:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
+        )
+
+    ticket.deleted_at = datetime.now(timezone.utc)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/tickets/{ticket_id}/history")
+def get_ticket_history(ticket_id: int, db: Session = Depends(get_db)):
+    histories = (
+        db.query(TicketHistory)
+        .options(joinedload(TicketHistory.ticket).joinedload(Ticket.priority_level))
+        .filter(TicketHistory.ticket_id == ticket_id)
+        .order_by(TicketHistory.created_at.desc())
+        .limit(50)
+        .all()
+    )
+
+    results = []
+    for h in histories:
+        # Match frontend App.jsx expectation
+        results.append(
+            {
+                "id": h.id,
+                "ticket_id": h.ticket_id,
+                "ticket_title": h.ticket.original_message.split("\n")[0][:50]
+                if h.ticket
+                else "N/A",
+                "vehicle_id": h.ticket.vehicle_id if h.ticket else "N/A",
+                "old_status": h.event_payload.get("old_status_id")
+                if h.event_payload
+                else None,
+                "new_status": h.event_payload.get("new_status_id")
+                if h.event_payload
+                else None,
+                "event_type": "Update" if h.event_type_id == 2 else "Action",
+                "created_at": h.created_at,
+            }
+        )
+    return results
+
+
+@app.get("/tickets/{ticket_id}/comments", response_model=List[CommentSchema])
+def get_ticket_comments(ticket_id: int, db: Session = Depends(get_db)):
+    return (
+        db.query(Comment)
+        .filter(Comment.ticket_id == ticket_id, Comment.deleted_at.is_(None))
+        .order_by(Comment.created_at.asc())
+        .all()
+    )
+
+
+@app.post("/tickets/{ticket_id}/comments", response_model=CommentSchema)
+def add_ticket_comment(
+    ticket_id: int, data: CommentCreate, db: Session = Depends(get_db)
 ):
     ticket = (
         db.query(Ticket)
@@ -270,76 +458,104 @@ def delete_ticket(
         .first()
     )
     if not ticket:
-        raise HTTPException(status_code=404, detail="Ticket not found")
-
-    try:
-        ticket.deleted_at = datetime.utcnow()
-
-        db.commit()
-        return {"message": "Ticket deleted", "ticket_id": ticket.id}
-    except Exception:
-        db.rollback()
-        raise HTTPException(status_code=400, detail="Could not delete ticket")
-
-
-@app.get("/ticket-history")
-def get_ticket_history(db: Session = Depends(get_db)):
-    rows = (
-        db.query(TicketHistory)
-        .options(joinedload(TicketHistory.ticket).joinedload(Ticket.ticket_category))
-        .order_by(TicketHistory.created_at.desc())
-        .all()
-    )
-
-    result = []
-    for row in rows:
-        payload = None
-        if row.event_type:
-            try:
-                parsed = json.loads(row.event_type)
-                if isinstance(parsed, dict):
-                    payload = parsed
-            except json.JSONDecodeError:
-                payload = None
-
-        category_name = None
-        if payload and payload.get("category_name"):
-            category_name = payload.get("category_name")
-        elif row.ticket and row.ticket.ticket_category:
-            category_name = row.ticket.ticket_category.name
-
-        result.append(
-            {
-                "id": row.id,
-                "ticket_id": row.ticket_id,
-                "changed_by_id": row.changed_by_id,
-                "old_status": row.old_status,
-                "new_status": row.new_status,
-                "event": payload.get("event") if payload else row.event_type,
-                "ticket_title": payload.get("ticket_title")
-                if payload
-                else (row.ticket.title if row.ticket else None),
-                "vehicle_id": payload.get("vehicle_id")
-                if payload
-                else (row.ticket.vehicle_id if row.ticket else None),
-                "category_id": payload.get("category_id")
-                if payload
-                else (row.ticket.category_id if row.ticket else None),
-                "category_name": category_name,
-                "priority": payload.get("priority")
-                if payload
-                else (row.ticket.priority if row.ticket else None),
-                "created_at": row.created_at,
-            }
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
         )
 
-    return result
+    staff = db.query(Staff).filter(Staff.id == data.staff_id).first()
+    if not staff:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid staff_id provided."
+        )
+
+    new_comment = Comment(ticket_id=ticket_id, staff_id=data.staff_id, body=data.body)
+    db.add(new_comment)
+
+    history = TicketHistory(
+        ticket_id=ticket_id,
+        staff_id=data.staff_id,
+        event_type_id=3,  # COMMENT_ADDED
+        event_payload={
+            "comment": data.body[:50] + ("..." if len(data.body) > 50 else "")
+        },
+    )
+    db.add(history)
+    db.commit()
+    db.refresh(new_comment)
+    return new_comment
 
 
-# --- 2. CATEGORIES ---
-@app.get("/categories", response_model=List[TicketCategorySchema])
-def get_categories(db: Session = Depends(get_db)):
-    return db.query(TicketCategory).all()
+@app.patch("/tickets/{ticket_id}/comments/{comment_id}", response_model=CommentSchema)
+def update_ticket_comment(
+    ticket_id: int, comment_id: int, data: CommentUpdate, db: Session = Depends(get_db)
+):
+    comment = (
+        db.query(Comment)
+        .filter(
+            Comment.id == comment_id,
+            Comment.ticket_id == ticket_id,
+            Comment.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if not comment:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found"
+        )
+
+    comment.body = data.body
+    comment.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(comment)
+    return comment
+
+
+@app.delete(
+    "/tickets/{ticket_id}/comments/{comment_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+def delete_ticket_comment(
+    ticket_id: int, comment_id: int, db: Session = Depends(get_db)
+):
+    comment = (
+        db.query(Comment)
+        .filter(
+            Comment.id == comment_id,
+            Comment.ticket_id == ticket_id,
+            Comment.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if not comment:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found"
+        )
+
+    comment.deleted_at = datetime.now(timezone.utc)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- 2. DRIVERS ---
+@app.post("/drivers", status_code=status.HTTP_201_CREATED)
+def create_driver(data: DriverCreate, db: Session = Depends(get_db)):
+    try:
+        # 1. Create Pseudonymized Driver Record
+        driver = Driver(telegram_chat_id=data.telegram_chat_id)
+        db.add(driver)
+        db.flush()  # Populate ID
+
+        # 2. Create PII record in Vault
+        pii = DriverPII(
+            driver_id=driver.id,
+            full_name=data.full_name,
+            phone_number=data.phone_number,
+        )
+        db.add(pii)
+        db.commit()
+        return {"id": driver.id, "telegram_chat_id": driver.telegram_chat_id}
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 # Logic for Managers
@@ -348,9 +564,10 @@ def get_analytics_summary(db: Session = Depends(get_db)):
     try:
         # 1. Overall Categories Breakdown
         category_stats = (
-            db.query(TicketCategory.name, func.count(Ticket.id))
-            .join(Ticket, Ticket.ticket_category_id == TicketCategory.id)
-            .group_by(TicketCategory.name)
+            db.query(TicketCategoryModel.name, func.count(Ticket.id))
+            .join(Ticket, Ticket.ticket_category_id == TicketCategoryModel.id)
+            .filter(Ticket.deleted_at.is_(None))
+            .group_by(TicketCategoryModel.name)
             .all()
         )
 
@@ -359,10 +576,10 @@ def get_analytics_summary(db: Session = Depends(get_db)):
         first_of_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
         current_month_stats = (
-            db.query(TicketCategory.name, func.count(Ticket.id))
-            .join(Ticket, Ticket.ticket_category_id == TicketCategory.id)
-            .filter(Ticket.created_at >= first_of_month)
-            .group_by(TicketCategory.name)
+            db.query(TicketCategoryModel.name, func.count(Ticket.id))
+            .join(Ticket, Ticket.ticket_category_id == TicketCategoryModel.id)
+            .filter(Ticket.created_at >= first_of_month, Ticket.deleted_at.is_(None))
+            .group_by(TicketCategoryModel.name)
             .all()
         )
 
@@ -370,6 +587,7 @@ def get_analytics_summary(db: Session = Depends(get_db)):
         status_stats = (
             db.query(TicketStatusModel.name, func.count(Ticket.id))
             .join(Ticket, Ticket.status_id == TicketStatusModel.id)
+            .filter(Ticket.deleted_at.is_(None))
             .group_by(TicketStatusModel.name)
             .all()
         )
@@ -381,7 +599,11 @@ def get_analytics_summary(db: Session = Depends(get_db)):
                 func.count(Ticket.id).label("count"),
             )
             .join(TicketStatusModel, Ticket.status_id == TicketStatusModel.id)
-            .filter(TicketStatusModel.name == "CLOSED", Ticket.resolved_at.isnot(None))
+            .filter(
+                TicketStatusModel.name == "CLOSED",
+                Ticket.resolved_at.isnot(None),
+                Ticket.deleted_at.is_(None),
+            )
             .group_by("month")
             .all()
         )
@@ -396,7 +618,9 @@ def get_analytics_summary(db: Session = Depends(get_db)):
         }
     except Exception as e:
         print(f"CRITICAL ERROR: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
+        )
 
 
 if __name__ == "__main__":
