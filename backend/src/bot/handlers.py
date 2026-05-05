@@ -37,7 +37,8 @@ class TicketForm(StatesGroup):
 
 
 @router.message(Command("start"))
-async def cmd_start(message: Message):
+async def cmd_start(message: Message, state: FSMContext):
+    await state.clear()
     kb = [
         [KeyboardButton(text="🎫 Create New Ticket")],
         [KeyboardButton(text="📋 Check Ticket Status")]
