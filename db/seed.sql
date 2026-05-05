@@ -204,7 +204,8 @@ ON CONFLICT (id) DO UPDATE SET code = EXCLUDED.code, label = EXCLUDED.label, sor
 INSERT INTO ticketing.languages (id, code, name) OVERRIDING SYSTEM VALUE VALUES
 (1, 'eng', 'English'),
 (2, 'rus', 'Russian'),
-(3, 'deu', 'German')
+(3, 'deu', 'German'),
+(4, 'lit', 'Lithuanian')
 ON CONFLICT (id) DO UPDATE SET code = EXCLUDED.code, name = EXCLUDED.name, updated_at = NOW();
 
 INSERT INTO ticketing.ticket_categories (id, name, description) OVERRIDING SYSTEM VALUE VALUES
@@ -215,9 +216,9 @@ INSERT INTO ticketing.ticket_categories (id, name, description) OVERRIDING SYSTE
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description;
 
 INSERT INTO ticketing.resolution_types (id, name, description) OVERRIDING SYSTEM VALUE VALUES
-(1, 'FIXED', 'The problem was repaired'),
-(2, 'REPLACED', 'Faulty part was replaced'),
-(3, 'FALSE_ALARM', 'No issue found')
+(1, 'Fixed', 'The problem was repaired'),
+(2, 'Replaced', 'Faulty part was replaced'),
+(3, 'False Alarm', 'No issue found')
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW();
 
 INSERT INTO ticketing.history_event_types (id, name, description) OVERRIDING SYSTEM VALUE VALUES
@@ -228,8 +229,8 @@ INSERT INTO ticketing.history_event_types (id, name, description) OVERRIDING SYS
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW();
 
 INSERT INTO ai.document_categories (id, name, description) OVERRIDING SYSTEM VALUE VALUES
-(1, 'MANUALS', 'Technical repair manuals'),
-(2, 'REGULATIONS', 'Legal and customs regulations')
+(1, 'Manual', 'Technical repair manuals'),
+(2, 'Regulation', 'Legal and customs regulations')
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW();
 
 INSERT INTO ticketing.vehicles (id, license_plate, make_model) OVERRIDING SYSTEM VALUE VALUES
@@ -257,12 +258,12 @@ ON CONFLICT (id) DO UPDATE SET telegram_chat_id = EXCLUDED.telegram_chat_id, upd
 
 INSERT INTO vault.drivers_pii (driver_id, full_name, phone_number) VALUES
 (1, 'John Doe', '+441234567'),
-(2, 'Ivan Petrov', '+79001112233')
+(2, 'Jonas Jonaitis', '+37012345678')
 ON CONFLICT (driver_id) DO UPDATE SET full_name = EXCLUDED.full_name, phone_number = EXCLUDED.phone_number, updated_at = NOW();
 
 INSERT INTO ticketing.tickets (id, vehicle_id, driver_id, operator_id, ticket_category_id, priority_level_id, status_id, original_message_lang_id, original_message) OVERRIDING SYSTEM VALUE VALUES
 (1, 1, 1, 2, 1, 4, 2, 1, 'Engine overheating on highway M1'),
-(2, 2, 2, NULL, 2, 2, 1, 2, 'Проблема с документами на границе')
+(2, 2, 2, NULL, 2, 2, 1, 4, 'Problema su dokumentais pasienyje')
 ON CONFLICT (id) DO UPDATE SET original_message = EXCLUDED.original_message;
 
 INSERT INTO ticketing.ticket_history (id, ticket_id, staff_id, event_type_id, event_payload) OVERRIDING SYSTEM VALUE VALUES
