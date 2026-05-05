@@ -1,5 +1,5 @@
 import uvicorn
-from fastapi import FastAPI, Depends, HTTPException, status, Query, Response
+from fastapi import FastAPI, Depends, HTTPException, status, Query, Response, Body
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import func, text, or_, and_
@@ -386,6 +386,59 @@ def assign_ticket(
             event_payload={
                 "old_assignee": old_assignee,
                 "new_assignee": data.assignee_id,
+            },
+        )
+        db.add(history)
+        db.commit()
+        db.refresh(ticket)
+        return _prepare_ticket_response(ticket)
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@app.patch("/tickets/{ticket_id}/operator", response_model=TicketSchema)
+def update_ticket_operator(
+    ticket_id: int,
+    operator_id: Optional[int] = Body(None),
+    staff_id: int = Body(...),
+    db: Session = Depends(get_db),
+):
+    ticket = (
+        db.query(Ticket)
+        .options(*TICKET_LOAD_OPTIONS)
+        .filter(Ticket.id == ticket_id, Ticket.is_active.is_(True))
+        .first()
+    )
+    if not ticket:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
+        )
+
+    if operator_id is not None:
+        staff = (
+            db.query(Staff)
+            .filter(Staff.id == operator_id, Staff.is_active.is_(True))
+            .first()
+        )
+        if not staff:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Operator (Staff) not found or inactive",
+            )
+
+    try:
+        old_operator = ticket.operator_id
+        ticket.operator_id = operator_id
+
+        history = TicketHistory(
+            ticket_id=ticket_id,
+            staff_id=staff_id,
+            event_type_id=get_event_type_id(db, "ASSIGNED"),
+            event_payload={
+                "action": "OPERATOR_UPDATED",
+                "old_operator": old_operator,
+                "new_operator": operator_id,
             },
         )
         db.add(history)

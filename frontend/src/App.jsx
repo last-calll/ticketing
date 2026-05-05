@@ -50,14 +50,15 @@ function App() {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editFormData, setEditFormData] = useState({
     id: null,
-    staff_id: 1, 
+    staff_id: 1,
     ticket_category_id: '',
     priority_level_id: '',
     resolution_type_id: '',
     description_translated: '',
     ai_suggestion: '',
     resolution_notes: '',
-    assignee_id: '', 
+    assignee_id: '',
+    operator_id: '',
   });
 
   const [isResolveModalOpen, setIsResolveModalOpen] = useState(false);
@@ -163,7 +164,7 @@ function App() {
     try {
       const res = await api.post(`/tickets/${ticketId}/comments`, {
         body: newComment,
-        staff_id: 1, 
+        staff_id: 1,
       });
       setComments([...comments, res.data]);
       setNewComment('');
@@ -174,8 +175,9 @@ function App() {
 
   const handleEditComment = async (ticketId, commentId) => {
     try {
-      const res = await api.patch(`/tickets/${ticketId}/comments/${commentId}`, { 
-        body: editingCommentBody 
+      // Ensure no duplicate api.patch calls here
+      const res = await api.patch(`/tickets/${ticketId}/comments/${commentId}`, {
+        body: editingCommentBody
       });
       setComments(comments.map(c => c.id === commentId ? res.data : c));
       setEditingCommentId(null);
@@ -230,6 +232,7 @@ function App() {
       ai_suggestion: t.ai_suggestion || '',
       resolution_notes: t.resolution_notes || '',
       assignee_id: t.assignee_id || '',
+      operator_id: t.operator ? t.operator.id : '',
     });
     setIsEditModalOpen(true);
   };
@@ -249,6 +252,12 @@ function App() {
 
       if (editFormData.assignee_id !== '') {
         await api.patch(`/tickets/${editFormData.id}/assign`, { assignee_id: parseInt(editFormData.assignee_id) });
+      }
+
+      if (editFormData.operator_id !== '') {
+        await api.patch(`/tickets/${editFormData.id}/operator`, { operator_id: parseInt(editFormData.operator_id), staff_id: editFormData.staff_id });
+      } else {
+        await api.patch(`/tickets/${editFormData.id}/operator`, { operator_id: null, staff_id: editFormData.staff_id });
       }
 
       setIsEditModalOpen(false);
@@ -273,7 +282,7 @@ function App() {
       await api.patch(`/tickets/${resolveFormData.id}/resolve`, {
         resolution_type_id: parseInt(resolveFormData.resolution_type_id),
         resolution_notes: resolveFormData.resolution_notes,
-        staff_id: 1 
+        staff_id: 1
       });
       setIsResolveModalOpen(false);
       refreshTickets();
@@ -286,7 +295,7 @@ function App() {
     try {
       await api.patch(`/tickets/${ticketId}/status`, {
         status: 'IN_PROGRESS',
-        staff_id: 1 
+        staff_id: 1
       });
       refreshTickets();
     } catch (err) {
@@ -296,9 +305,19 @@ function App() {
 
   const handleClaimOperator = async (ticketId) => {
     try {
-      alert("Functionality to claim operator is pending backend implementation.");
+      await api.patch(`/tickets/${ticketId}/operator`, { operator_id: 1, staff_id: 1 });
+      refreshTickets();
     } catch (err) {
-      alert('Failed to claim ticket as operator.');
+      alert('Failed to claim ticket as operator: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
+    }
+  };
+
+  const handleDropOperator = async (ticketId) => {
+    try {
+      await api.patch(`/tickets/${ticketId}/operator`, { operator_id: null, staff_id: 1 });
+      refreshTickets();
+    } catch (err) {
+      alert('Failed to drop/remove operator: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
     }
   };
 
@@ -315,9 +334,22 @@ function App() {
 
   const activeTickets = displayedTickets.filter(t => t.status?.name !== 'RESOLVED' && t.status?.name !== 'CLOSED');
   const completedTickets = displayedTickets.filter(t => t.status?.name === 'RESOLVED' || t.status?.name === 'CLOSED');
-  
-  const urgentTickets = activeTickets.filter(t => t.priority?.code === 'URGENT' || t.priority?.code === 'HIGH');
-  const regularTickets = activeTickets.filter(t => t.priority?.code !== 'URGENT' && t.priority?.code !== 'HIGH');
+
+  let myTickets = [];
+  let generalTickets = [];
+
+  if (role === 'OPERATOR') {
+    myTickets = activeTickets.filter(t => t.operator?.id === 1);
+    // General tickets for an operator are only the unassigned ones
+    generalTickets = activeTickets.filter(t => !t.operator);
+  } else { // MANAGER
+    // Manager sees all active tickets in the general pool
+    generalTickets = activeTickets;
+  }
+
+  // Separate urgent and regular tickets correctly without redeclaration
+  const urgentTickets = generalTickets.filter(t => t.priority?.code === 'URGENT' || t.priority?.code === 'HIGH');
+  const regularTickets = generalTickets.filter(t => t.priority?.code !== 'URGENT' && t.priority?.code !== 'HIGH');
 
   const renderTicketCard = (t) => {
     const priorityClass = (t.priority?.code === 'HIGH' || t.priority?.code === 'URGENT') ? 'high-priority' : 'low-priority';
@@ -330,13 +362,19 @@ function App() {
           <span className="ticket-title" title={t.title}>{shortTitle}</span>
           <div className="header-actions">
             <span className="badge">{currentStatus}</span>
-            
+
             {role !== 'MANAGER' && !t.operator && (
               <button onClick={() => handleClaimOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#8b5cf6', color: 'white', border: 'none' }}>Claim Operator</button>
             )}
+            {role !== 'MANAGER' && t.operator && t.operator.id === 1 && (
+              <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none' }}>Drop Ticket</button>
+            )}
+            {role === 'MANAGER' && t.operator && (
+              <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none' }}>Remove Operator</button>
+            )}
 
             <button onClick={() => openEditModal(t)} className="btn-status" style={{ marginLeft: '10px' }}>Edit</button>
-            
+
             {currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
               <button onClick={() => openResolveModal(t)} className="btn-status" style={{ marginLeft: '5px', background: '#10b981', color: 'white', border: 'none' }}>Resolve</button>
             )}
@@ -361,7 +399,7 @@ function App() {
         {expandedDetailsId === t.id && (
           <div className="details-section" style={{ marginTop: '15px', padding: '15px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.9em', color: '#333' }}>
             <h4 style={{ margin: '0 0 15px 0', color: '#1e293b' }}>Comprehensive Information</h4>
-            
+
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '15px', marginBottom: '15px' }}>
               {/* Classification Block */}
               <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
@@ -408,12 +446,12 @@ function App() {
               <h5 style={{ margin: '0 0 8px 0', color: '#475569' }}>Description</h5>
               <p style={{ margin: 0 }}>{t.description_translated || 'None'}</p>
             </div>
-            
+
             <div style={{ background: '#f0fdf4', padding: '12px', borderRadius: '6px', border: '1px solid #bbf7d0', marginBottom: '10px' }}>
               <h5 style={{ margin: '0 0 8px 0', color: '#166534' }}>🤖 AI Insight</h5>
               <p style={{ margin: 0, color: '#15803d' }}>{t.ai_suggestion || 'None'}</p>
             </div>
-            
+
             <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0', marginBottom: '10px' }}>
               <h5 style={{ margin: '0 0 8px 0', color: '#475569' }}>Resolution Notes</h5>
               <p style={{ margin: 0 }}>{t.resolution_notes || 'None'}</p>
@@ -564,18 +602,18 @@ function App() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '15px' }}>
               <h2 style={{ margin: 0, color: '#1e293b' }}>Ticket History Explorer</h2>
               <div style={{ display: 'flex', gap: '10px' }}>
-                <input 
-                  type="number" 
-                  placeholder="Ticket ID (leave blank for all)..." 
-                  value={historyTicketId} 
-                  onChange={(e) => setHistoryTicketId(e.target.value)} 
-                  style={{ ...inputStyle, width: '250px' }} 
+                <input
+                  type="number"
+                  placeholder="Ticket ID (leave blank for all)..."
+                  value={historyTicketId}
+                  onChange={(e) => setHistoryTicketId(e.target.value)}
+                  style={{ ...inputStyle, width: '250px' }}
                 />
                 <button onClick={() => loadHistory(historyTicketId)} className="btn-status" style={{ background: '#3b82f6', color: 'white', padding: '10px 20px' }}>Load</button>
                 <button onClick={() => { setHistoryTicketId(''); loadHistory(''); }} className="btn-status" style={{ background: '#94a3b8', color: 'white', padding: '10px 20px' }}>Clear</button>
               </div>
             </div>
-            
+
             <div className="ticket-list" style={{ maxHeight: '500px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#f8fafc' }}>
               {history.length === 0 ? (
                 <p style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>No history records found.</p>
@@ -626,6 +664,13 @@ function App() {
           </label>
           <button onClick={() => { setPriorityFilter(''); setStatusFilter(''); setDateFrom(''); setDateTo(''); setSearchTerm(''); setUnassignedFilter(false); }}>Clear Filters</button>
         </div>
+
+        {role === 'OPERATOR' && myTickets.length > 0 && (
+          <div className="my-activity-zone" style={{ marginBottom: '20px' }}>
+            <h3 className="zone-label" style={{ color: '#8b5cf6' }}>🧑‍💻 My Activity</h3>
+            <div className="ticket-list">{myTickets.map(renderTicketCard)}</div>
+          </div>
+        )}
 
         {urgentTickets.length > 0 && (
           <div className="urgent-zone">
@@ -722,6 +767,10 @@ function App() {
                   <input type="number" style={inputStyle} placeholder="Leave blank for no change" value={editFormData.assignee_id} onChange={(e) => setEditFormData({ ...editFormData, assignee_id: e.target.value })} />
                 </div>
                 <div>
+                  <label style={labelStyle}>Operator ID:</label>
+                  <input type="number" style={inputStyle} placeholder="Leave blank to drop" value={editFormData.operator_id} onChange={(e) => setEditFormData({ ...editFormData, operator_id: e.target.value })} />
+                </div>
+                <div>
                   <label style={labelStyle}>Resolution Type:</label>
                   <select style={inputStyle} value={editFormData.resolution_type_id} onChange={(e) => setEditFormData({ ...editFormData, resolution_type_id: e.target.value })}>
                     <option value="">-- Keep Current --</option>
@@ -729,7 +778,7 @@ function App() {
                   </select>
                 </div>
               </div>
-              
+
               <div><label style={labelStyle}>Description:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.description_translated} onChange={(e) => setEditFormData({ ...editFormData, description_translated: e.target.value })} /></div>
               <div><label style={labelStyle}>AI Insight Note:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.ai_suggestion} onChange={(e) => setEditFormData({ ...editFormData, ai_suggestion: e.target.value })} /></div>
               <div><label style={labelStyle}>Resolution Summary:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.resolution_notes} onChange={(e) => setEditFormData({ ...editFormData, resolution_notes: e.target.value })} /></div>
@@ -746,7 +795,7 @@ function App() {
       {/* RESOLVE MODAL */}
       {isResolveModalOpen && (
         <div style={modalOverlayStyle}>
-          <div style={{...modalContentStyle, width: '500px'}}>
+          <div style={{ ...modalContentStyle, width: '500px' }}>
             <h2 style={{ margin: '0 0 5px 0', borderBottom: '2px solid #f1f5f9', paddingBottom: '15px' }}>Mark as Resolved</h2>
             <form onSubmit={handleResolveSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
               <div>
