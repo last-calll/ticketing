@@ -188,9 +188,9 @@ CREATE TABLE IF NOT EXISTS ai.rag_documents (
 
 -- 8. Initial Mock Data
 INSERT INTO ticketing.ticket_statuses (id, name, description) OVERRIDING SYSTEM VALUE VALUES
-(1, 'OPEN', 'Newly created ticket'),
-(2, 'IN_PROGRESS', 'Triage in progress'),
-(3, 'RESOLVED', 'Issue fixed, awaiting confirmation'),
+(1, 'Created', 'Newly created ticket'),
+(2, 'In progress', 'Triage in progress'),
+(3, 'Resolved', 'Issue fixed, awaiting confirmation'),
 (4, 'CLOSED', 'Issue finalized and archived')
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW();
 
