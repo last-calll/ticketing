@@ -1,6 +1,9 @@
 from pydantic import BaseModel, ConfigDict
 from typing import Optional, List, Dict
 from datetime import datetime
+from .category import Category as TicketCategory
+from .priority_level import PriorityLevel
+from .user import StaffRead
 
 
 # --- Child Schemas ---
@@ -10,7 +13,7 @@ class CommentSchema(BaseModel):
     staff_id: int
     body: str
     created_at: datetime
-    updated_at: Optional[datetime]
+    updated_at: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -23,13 +26,21 @@ class CommentUpdate(BaseModel):
     body: str
 
 
+class HistoryEventTypeNested(BaseModel):
+    id: int
+    name: str
+    description: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
 class HistorySchema(BaseModel):
     id: int
     ticket_id: int
-    staff_id: Optional[int]
     event_type_id: int
-    event_payload: Optional[dict]
     created_at: datetime
+    staff_id: Optional[int] = None
+    event_type: Optional[HistoryEventTypeNested] = None
+    event_payload: Optional[dict] = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -60,6 +71,7 @@ class TicketStatusUpdate(BaseModel):
 
 
 class TicketUpdate(BaseModel):
+    staff_id: int
     ticket_category_id: Optional[int] = None
     priority_level_id: Optional[int] = None
     resolution_type_id: Optional[int] = None
@@ -79,18 +91,32 @@ class TicketResolve(BaseModel):
 
 
 # --- Output Nested Schemas ---
-class TicketCategory(BaseModel):
+class VehicleNested(BaseModel):
+    id: int
+    license_plate: str
+    make_model: str
+    model_config = ConfigDict(from_attributes=True)
+
+
+class DriverNested(BaseModel):
+    id: int
+    telegram_chat_id: str
+    full_name: Optional[str] = None
+    phone_number: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ResolutionTypeNested(BaseModel):
     id: int
     name: str
     description: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
 
 
-class PriorityLevel(BaseModel):
+class LanguageNested(BaseModel):
     id: int
     code: str
-    label: str
-    sort_order: int
+    name: str
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -106,28 +132,28 @@ class Ticket(BaseModel):
     id: int
     vehicle_id: int
     driver_id: int
-    operator_id: Optional[int]
-    assignee_id: Optional[int]
     ticket_category_id: int
     priority_level_id: int
     status_id: int
-    resolution_type_id: Optional[int]
     original_message: str
+    created_at: datetime
+    updated_at: datetime
+    operator_id: Optional[int] = None
+    assignee_id: Optional[int] = None
+    resolution_type_id: Optional[int] = None
+    description_translated: Optional[str] = None
+    ai_suggestion: Optional[str] = None
+    resolution_notes: Optional[str] = None
     title: Optional[str] = None
     priority: Optional[PriorityLevel] = None
     status: Optional[TicketStatus] = None
     category: Optional[TicketCategory] = None
-    description_translated: Optional[str]
-    ai_suggestion: Optional[str]
-    resolution_notes: Optional[str]
-    created_at: datetime
-    updated_at: datetime
+    original_message_lang: Optional[LanguageNested] = None
+    vehicle: Optional[VehicleNested] = None
+    driver: Optional[DriverNested] = None
+    operator: Optional[StaffRead] = None
+    assignee: Optional[StaffRead] = None
+    resolution_type: Optional[ResolutionTypeNested] = None
     comments: Optional[List[CommentSchema]] = []
+    attachments: Optional[List[AttachmentSchema]] = []
     model_config = ConfigDict(from_attributes=True)
-
-
-class AnalyticsSummary(BaseModel):
-    categories: Dict[str, int]
-    categories_monthly: Dict[str, int]
-    statuses: Dict[str, int]
-    monthly_solved: Dict[str, int]

@@ -10,8 +10,9 @@ from .ticket import (
     CommentUpdate,
     HistorySchema,
     AttachmentSchema,
+    DriverNested,
 )
-from .user import User, UserCreate, DriverCreate
+from .user import DriverCreate, StaffRead
 from .category import Category
 from .priority_level import PriorityLevel
 from .analytics import AnalyticsSummary
@@ -30,9 +31,9 @@ __all__ = [
     "CommentUpdate",
     "HistorySchema",
     "AttachmentSchema",
-    "User",
-    "UserCreate",
     "DriverCreate",
+    "DriverNested",
+    "StaffRead",
     "Category",
     "TicketCategory",
     "PriorityLevel",

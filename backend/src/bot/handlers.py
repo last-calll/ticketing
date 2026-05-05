@@ -4,7 +4,12 @@ from aiogram import Router, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove
+from aiogram.types import (
+    Message,
+    ReplyKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardRemove,
+)
 
 from src.bot.ai_service import get_ai_response
 from src.bot.db_utils import (
@@ -17,6 +22,7 @@ from src.bot.db_utils import (
 
 router = Router()
 
+
 # Define FSM States
 class TicketForm(StatesGroup):
     waiting_for_title = State()
@@ -25,6 +31,7 @@ class TicketForm(StatesGroup):
     waiting_for_category = State()
     waiting_for_media = State()
 
+
 @router.message(Command("start"))
 async def cmd_start(message: Message):
     kb = [[KeyboardButton(text="🎫 Create New Ticket")]]
@@ -32,19 +39,24 @@ async def cmd_start(message: Message):
     await message.answer(
         "Hello! I'm your Logistics Assistant.\n\n"
         "Click the button below to report an issue, or just ask me a question!",
-        reply_markup=keyboard
+        reply_markup=keyboard,
     )
+
 
 @router.message(F.text == "🎫 Create New Ticket")
 async def start_creation(message: Message, state: FSMContext):
     await state.set_state(TicketForm.waiting_for_title)
-    await message.answer("What's the issue? (Provide a short title)", reply_markup=ReplyKeyboardRemove())
+    await message.answer(
+        "What's the issue? (Provide a short title)", reply_markup=ReplyKeyboardRemove()
+    )
+
 
 @router.message(TicketForm.waiting_for_title)
 async def process_title(message: Message, state: FSMContext):
     await state.update_data(title=message.text)
     await state.set_state(TicketForm.waiting_for_description)
     await message.answer("Got it. Now please describe the problem in detail:")
+
 
 @router.message(TicketForm.waiting_for_description)
 async def process_description(message: Message, state: FSMContext):
@@ -56,6 +68,7 @@ async def process_description(message: Message, state: FSMContext):
         "Which vehicle is affected? Send the vehicle ID or license plate from the list below:\n\n"
         f"{vehicle_options}"
     )
+
 
 @router.message(TicketForm.waiting_for_vehicle)
 async def process_vehicle(message: Message, state: FSMContext):
@@ -78,6 +91,7 @@ async def process_vehicle(message: Message, state: FSMContext):
         "Choose a category for this ticket by typing the category ID or name:\n\n"
         f"{category_options}"
     )
+
 
 @router.message(TicketForm.waiting_for_category)
 async def process_category(message: Message, state: FSMContext):
@@ -102,17 +116,21 @@ async def process_category(message: Message, state: FSMContext):
         reply_markup=keyboard,
     )
 
+
 # Capture Media (Photo/Video)
 @router.message(TicketForm.waiting_for_media, F.photo | F.video)
 async def handle_media(message: Message, state: FSMContext):
     data = await state.get_data()
     media_list = data.get("media_ids", [])
-    
+
     file_id = message.photo[-1].file_id if message.photo else message.video.file_id
     media_list.append(file_id)
-    
+
     await state.update_data(media_ids=media_list)
-    await message.answer(f"Attached {len(media_list)} file(s). Send more or click 'Done'.")
+    await message.answer(
+        f"Attached {len(media_list)} file(s). Send more or click 'Done'."
+    )
+
 
 @router.message(TicketForm.waiting_for_media, F.text == "✅ Done (No Media)")
 async def finalize_ticket(message: Message, state: FSMContext):

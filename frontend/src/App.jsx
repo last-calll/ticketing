@@ -352,10 +352,15 @@ function App() {
               {history.map(h => (
                 <div key={h.id} className="ticket-item">
                   <div className="ticket-header">
-                    <span className="ticket-title">{h.ticket_title}</span>
+                    <span className="ticket-title">Ticket #{h.ticket_id} - {h.event_type?.name || 'EVENT'}</span>
                   </div>
-                  <p className="ticket-meta"><strong>Vehicle:</strong> {h.vehicle_id} | <strong>Status:</strong> {h.old_status} → {h.new_status}</p>
-                  <p className="ticket-desc">{h.event_type} at {new Date(h.created_at).toLocaleString()}</p>
+                  <p className="ticket-meta"><strong>Staff ID:</strong> {h.staff_id || 'System'}</p>
+                  <div className="ticket-desc">
+                    <pre style={{ margin: '5px 0', fontSize: '0.85em', background: '#f5f5f5', padding: '5px', overflowX: 'auto' }}>
+                      {JSON.stringify(h.event_payload, null, 2)}
+                    </pre>
+                    <small>{new Date(h.created_at).toLocaleString()}</small>
+                  </div>
                 </div>
               ))}
             </div>

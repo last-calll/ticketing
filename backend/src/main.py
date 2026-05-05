@@ -2,7 +2,7 @@ import uvicorn
 from fastapi import FastAPI, Depends, HTTPException, status, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session, joinedload, selectinload
-from sqlalchemy import func, text, or_
+from sqlalchemy import func, text, or_, and_
 from typing import List, Optional
 import json
 from datetime import datetime, timezone
@@ -20,7 +20,7 @@ from src.models import (
     Vehicle,
     Comment,
 )
-from src.models.lookups import Language, ResolutionType
+from src.models.lookups import Language, ResolutionType, HistoryEventType
 from src.models.user import StaffPII, DriverPII
 from src.schemas import (
     TicketCreate,
@@ -34,6 +34,9 @@ from src.schemas import (
     CommentSchema,
     CommentCreate,
     CommentUpdate,
+    HistorySchema,
+    DriverNested,
+    StaffRead,
 )
 from dotenv import load_dotenv
 
@@ -78,6 +81,27 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+TICKET_LOAD_OPTIONS = (
+    joinedload(Ticket.priority_level),
+    joinedload(Ticket.status),
+    joinedload(Ticket.ticket_category),
+    joinedload(Ticket.vehicle),
+    joinedload(Ticket.driver).joinedload(Driver.pii),
+    joinedload(Ticket.operator).joinedload(Staff.pii),
+    joinedload(Ticket.assignee).joinedload(Staff.pii),
+    joinedload(Ticket.resolution_type),
+    joinedload(Ticket.original_message_lang),
+    selectinload(Ticket.comments),
+)
+
+
+def get_event_type_id(db: Session, name: str) -> int:
+    """Helper to dynamically fetch event type IDs to avoid hardcoded magic numbers."""
+    event = db.query(HistoryEventType).filter(HistoryEventType.name == name).first()
+    if not event:
+        raise ValueError(f"History event type '{name}' not found.")
+    return event.id
+
 
 def _prepare_ticket_response(ticket: Ticket) -> dict:
     """Helper to inject labels into the Ticket schema from relationships."""
@@ -88,6 +112,35 @@ def _prepare_ticket_response(ticket: Ticket) -> dict:
     data["priority"] = ticket.priority_level
     data["status"] = ticket.status
     data["category"] = ticket.ticket_category
+    data["vehicle"] = ticket.vehicle
+    data["resolution_type"] = ticket.resolution_type
+    data["original_message_lang"] = ticket.original_message_lang
+
+    if ticket.driver:
+        data["driver"] = DriverNested(
+            id=ticket.driver.id,
+            telegram_chat_id=ticket.driver.telegram_chat_id,
+            full_name=ticket.driver.pii.full_name if ticket.driver.pii else None,
+            phone_number=ticket.driver.pii.phone_number if ticket.driver.pii else None,
+        )
+
+    if ticket.operator:
+        data["operator"] = StaffRead(
+            id=ticket.operator.id,
+            role=ticket.operator.role.value
+            if hasattr(ticket.operator.role, "value")
+            else ticket.operator.role,
+            full_name=ticket.operator.pii.full_name if ticket.operator.pii else None,
+        )
+
+    if ticket.assignee:
+        data["assignee"] = StaffRead(
+            id=ticket.assignee.id,
+            role=ticket.assignee.role.value
+            if hasattr(ticket.assignee.role, "value")
+            else ticket.assignee.role,
+            full_name=ticket.assignee.pii.full_name if ticket.assignee.pii else None,
+        )
 
     # Parse title/description logic for display if needed
     if not data.get("title") and ticket.original_message:
@@ -104,7 +157,7 @@ def _prepare_ticket_response(ticket: Ticket) -> dict:
                 "updated_at": c.updated_at,
             }
             for c in ticket.comments
-            if c.deleted_at is None
+            if c.is_active
         ]
 
     return TicketSchema(**data).model_dump()
@@ -126,22 +179,34 @@ def list_priorities(db: Session = Depends(get_db)):
     return db.query(PriorityLevel).order_by(PriorityLevel.sort_order).all()
 
 
+@app.get("/languages")
+def list_languages(db: Session = Depends(get_db)):
+    return db.query(Language).all()
+
+
+@app.get("/statuses")
+def list_statuses(db: Session = Depends(get_db)):
+    return db.query(TicketStatusModel).all()
+
+
+@app.get("/resolution-types")
+def list_resolution_types(db: Session = Depends(get_db)):
+    return db.query(ResolutionType).all()
+
+
 @app.get("/tickets", response_model=List[TicketSchema])
 def list_tickets(
     unassigned: bool = False,
     assignee_id: Optional[int] = None,
     status_id: Optional[int] = None,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
     query = (
         db.query(Ticket)
-        .options(
-            joinedload(Ticket.priority_level),
-            joinedload(Ticket.status),
-            joinedload(Ticket.ticket_category),
-            selectinload(Ticket.comments),
-        )
-        .filter(Ticket.deleted_at.is_(None))
+        .options(*TICKET_LOAD_OPTIONS)
+        .filter(Ticket.is_active.is_(True))
     )
 
     if unassigned:
@@ -152,7 +217,7 @@ def list_tickets(
     if status_id:
         query = query.filter(Ticket.status_id == status_id)
 
-    tickets = query.order_by(Ticket.created_at.desc()).all()
+    tickets = query.order_by(Ticket.created_at.desc()).offset(skip).limit(limit).all()
 
     result = []
     for ticket in tickets:
@@ -178,7 +243,7 @@ def create_ticket(data: TicketCreate, db: Session = Depends(get_db)):
 
         history = TicketHistory(
             ticket_id=new_ticket.id,
-            event_type_id=1,  # TICKET_CREATED
+            event_type_id=get_event_type_id(db, "TICKET_CREATED"),
             event_payload={"info": "Initial report from system"},
         )
         db.add(history)
@@ -188,12 +253,9 @@ def create_ticket(data: TicketCreate, db: Session = Depends(get_db)):
         # Reload with relationships for schema labels
         ticket = (
             db.query(Ticket)
-            .options(
-                joinedload(Ticket.priority_level),
-                joinedload(Ticket.status),
-                joinedload(Ticket.ticket_category),
-            )
-            .get(new_ticket.id)
+            .options(*TICKET_LOAD_OPTIONS)
+            .filter(Ticket.id == new_ticket.id)
+            .first()
         )
         return _prepare_ticket_response(ticket)
     except Exception as e:
@@ -205,13 +267,8 @@ def create_ticket(data: TicketCreate, db: Session = Depends(get_db)):
 def get_ticket(ticket_id: int, db: Session = Depends(get_db)):
     ticket = (
         db.query(Ticket)
-        .options(
-            joinedload(Ticket.priority_level),
-            joinedload(Ticket.status),
-            joinedload(Ticket.ticket_category),
-            selectinload(Ticket.comments),
-        )
-        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .options(*TICKET_LOAD_OPTIONS)
+        .filter(Ticket.id == ticket_id, Ticket.is_active.is_(True))
         .first()
     )
     if not ticket:
@@ -225,12 +282,8 @@ def get_ticket(ticket_id: int, db: Session = Depends(get_db)):
 def update_ticket(ticket_id: int, data: TicketUpdate, db: Session = Depends(get_db)):
     ticket = (
         db.query(Ticket)
-        .options(
-            joinedload(Ticket.priority_level),
-            joinedload(Ticket.status),
-            joinedload(Ticket.ticket_category),
-        )
-        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .options(*TICKET_LOAD_OPTIONS)
+        .filter(Ticket.id == ticket_id, Ticket.is_active.is_(True))
         .first()
     )
     if not ticket:
@@ -238,10 +291,17 @@ def update_ticket(ticket_id: int, data: TicketUpdate, db: Session = Depends(get_
             status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
         )
 
-    update_data = data.model_dump(exclude_unset=True)
+    update_data = data.model_dump(exclude_unset=True, exclude={"staff_id"})
     for key, value in update_data.items():
         setattr(ticket, key, value)
 
+    history = TicketHistory(
+        ticket_id=ticket.id,
+        staff_id=data.staff_id,
+        event_type_id=get_event_type_id(db, "STATUS_CHANGED"),
+        event_payload={"action": "UPDATED", "updates": update_data},
+    )
+    db.add(history)
     db.commit()
     db.refresh(ticket)
     return _prepare_ticket_response(ticket)
@@ -253,7 +313,7 @@ def update_ticket_status(
 ):
     ticket = (
         db.query(Ticket)
-        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .filter(Ticket.id == ticket_id, Ticket.is_active.is_(True))
         .first()
     )
     if not ticket:
@@ -274,13 +334,13 @@ def update_ticket_status(
     status_id = status_obj.id
     old_status = ticket.status_id
     ticket.status_id = status_id
-    if status_id in (3, 4):  # RESOLVED or CLOSED
+    if status_obj.name in ("RESOLVED", "CLOSED"):
         ticket.resolved_at = ticket.resolved_at or datetime.now(timezone.utc)
 
     history = TicketHistory(
         ticket_id=ticket.id,
         staff_id=data.staff_id,
-        event_type_id=2,  # STATUS_CHANGED
+        event_type_id=get_event_type_id(db, "STATUS_CHANGED"),
         event_payload={"old_status_id": old_status, "new_status_id": status_id},
     )
     db.add(history)
@@ -296,12 +356,8 @@ def assign_ticket(
 ):
     ticket = (
         db.query(Ticket)
-        .options(
-            joinedload(Ticket.priority_level),
-            joinedload(Ticket.status),
-            joinedload(Ticket.ticket_category),
-        )
-        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .options(*TICKET_LOAD_OPTIONS)
+        .filter(Ticket.id == ticket_id, Ticket.is_active.is_(True))
         .first()
     )
     if not ticket:
@@ -326,7 +382,7 @@ def assign_ticket(
 
         history = TicketHistory(
             ticket_id=ticket_id,
-            event_type_id=4,  # ASSIGNED
+            event_type_id=get_event_type_id(db, "ASSIGNED"),
             event_payload={
                 "old_assignee": old_assignee,
                 "new_assignee": data.assignee_id,
@@ -345,7 +401,7 @@ def assign_ticket(
 def resolve_ticket(ticket_id: int, data: TicketResolve, db: Session = Depends(get_db)):
     ticket = (
         db.query(Ticket)
-        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .filter(Ticket.id == ticket_id, Ticket.is_active.is_(True))
         .first()
     )
     if not ticket:
@@ -354,19 +410,22 @@ def resolve_ticket(ticket_id: int, data: TicketResolve, db: Session = Depends(ge
         )
 
     old_status = ticket.status_id
+    resolved_status = (
+        db.query(TicketStatusModel).filter(TicketStatusModel.name == "RESOLVED").first()
+    )
 
     ticket.resolution_type_id = data.resolution_type_id
     ticket.resolution_notes = data.resolution_notes
-    ticket.status_id = 3  # Set to RESOLVED automatically
+    ticket.status_id = resolved_status.id
     ticket.resolved_at = datetime.now(timezone.utc)
 
     history = TicketHistory(
         ticket_id=ticket.id,
         staff_id=data.staff_id,
-        event_type_id=2,  # STATUS_CHANGED
+        event_type_id=get_event_type_id(db, "STATUS_CHANGED"),
         event_payload={
             "old_status_id": old_status,
-            "new_status_id": 3,
+            "new_status_id": resolved_status.id,
             "action": "RESOLVED",
         },
     )
@@ -377,12 +436,9 @@ def resolve_ticket(ticket_id: int, data: TicketResolve, db: Session = Depends(ge
     # Reload relationships for nested schema formatting
     return _prepare_ticket_response(
         db.query(Ticket)
-        .options(
-            joinedload(Ticket.priority_level),
-            joinedload(Ticket.status),
-            joinedload(Ticket.ticket_category),
-        )
-        .get(ticket.id)
+        .options(*TICKET_LOAD_OPTIONS)
+        .filter(Ticket.id == ticket.id)
+        .first()
     )
 
 
@@ -390,7 +446,7 @@ def resolve_ticket(ticket_id: int, data: TicketResolve, db: Session = Depends(ge
 def delete_ticket(ticket_id: int, db: Session = Depends(get_db)):
     ticket = (
         db.query(Ticket)
-        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .filter(Ticket.id == ticket_id, Ticket.is_active.is_(True))
         .first()
     )
     if not ticket:
@@ -399,50 +455,50 @@ def delete_ticket(ticket_id: int, db: Session = Depends(get_db)):
         )
 
     ticket.deleted_at = datetime.now(timezone.utc)
+    ticket.is_active = False
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@app.get("/tickets/{ticket_id}/history")
-def get_ticket_history(ticket_id: int, db: Session = Depends(get_db)):
-    histories = (
+@app.get("/ticket-history", response_model=List[HistorySchema])
+def get_global_ticket_history(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    return (
         db.query(TicketHistory)
-        .options(joinedload(TicketHistory.ticket).joinedload(Ticket.priority_level))
-        .filter(TicketHistory.ticket_id == ticket_id)
+        .options(joinedload(TicketHistory.event_type))
         .order_by(TicketHistory.created_at.desc())
-        .limit(50)
+        .offset(skip)
+        .limit(limit)
         .all()
     )
 
-    results = []
-    for h in histories:
-        # Match frontend App.jsx expectation
-        results.append(
-            {
-                "id": h.id,
-                "ticket_id": h.ticket_id,
-                "ticket_title": h.ticket.original_message.split("\n")[0][:50]
-                if h.ticket
-                else "N/A",
-                "vehicle_id": h.ticket.vehicle_id if h.ticket else "N/A",
-                "old_status": h.event_payload.get("old_status_id")
-                if h.event_payload
-                else None,
-                "new_status": h.event_payload.get("new_status_id")
-                if h.event_payload
-                else None,
-                "event_type": "Update" if h.event_type_id == 2 else "Action",
-                "created_at": h.created_at,
-            }
-        )
-    return results
+
+@app.get("/tickets/{ticket_id}/history", response_model=List[HistorySchema])
+def get_ticket_history(
+    ticket_id: int,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    return (
+        db.query(TicketHistory)
+        .options(joinedload(TicketHistory.event_type))
+        .filter(TicketHistory.ticket_id == ticket_id)
+        .order_by(TicketHistory.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
 
 
 @app.get("/tickets/{ticket_id}/comments", response_model=List[CommentSchema])
 def get_ticket_comments(ticket_id: int, db: Session = Depends(get_db)):
     return (
         db.query(Comment)
-        .filter(Comment.ticket_id == ticket_id, Comment.deleted_at.is_(None))
+        .filter(Comment.ticket_id == ticket_id, Comment.is_active.is_(True))
         .order_by(Comment.created_at.asc())
         .all()
     )
@@ -454,7 +510,7 @@ def add_ticket_comment(
 ):
     ticket = (
         db.query(Ticket)
-        .filter(Ticket.id == ticket_id, Ticket.deleted_at.is_(None))
+        .filter(Ticket.id == ticket_id, Ticket.is_active.is_(True))
         .first()
     )
     if not ticket:
@@ -474,7 +530,7 @@ def add_ticket_comment(
     history = TicketHistory(
         ticket_id=ticket_id,
         staff_id=data.staff_id,
-        event_type_id=3,  # COMMENT_ADDED
+        event_type_id=get_event_type_id(db, "COMMENT_ADDED"),
         event_payload={
             "comment": data.body[:50] + ("..." if len(data.body) > 50 else "")
         },
@@ -494,7 +550,7 @@ def update_ticket_comment(
         .filter(
             Comment.id == comment_id,
             Comment.ticket_id == ticket_id,
-            Comment.deleted_at.is_(None),
+            Comment.is_active.is_(True),
         )
         .first()
     )
@@ -521,7 +577,7 @@ def delete_ticket_comment(
         .filter(
             Comment.id == comment_id,
             Comment.ticket_id == ticket_id,
-            Comment.deleted_at.is_(None),
+            Comment.is_active.is_(True),
         )
         .first()
     )
@@ -531,6 +587,7 @@ def delete_ticket_comment(
         )
 
     comment.deleted_at = datetime.now(timezone.utc)
+    comment.is_active = False
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -565,9 +622,15 @@ def get_analytics_summary(db: Session = Depends(get_db)):
         # 1. Overall Categories Breakdown
         category_stats = (
             db.query(TicketCategoryModel.name, func.count(Ticket.id))
-            .join(Ticket, Ticket.ticket_category_id == TicketCategoryModel.id)
-            .filter(Ticket.deleted_at.is_(None))
+            .outerjoin(
+                Ticket,
+                and_(
+                    Ticket.ticket_category_id == TicketCategoryModel.id,
+                    Ticket.is_active.is_(True),
+                ),
+            )
             .group_by(TicketCategoryModel.name)
+            .order_by(TicketCategoryModel.name)
             .all()
         )
 
@@ -577,18 +640,30 @@ def get_analytics_summary(db: Session = Depends(get_db)):
 
         current_month_stats = (
             db.query(TicketCategoryModel.name, func.count(Ticket.id))
-            .join(Ticket, Ticket.ticket_category_id == TicketCategoryModel.id)
-            .filter(Ticket.created_at >= first_of_month, Ticket.deleted_at.is_(None))
+            .outerjoin(
+                Ticket,
+                and_(
+                    Ticket.ticket_category_id == TicketCategoryModel.id,
+                    Ticket.is_active.is_(True),
+                    Ticket.created_at >= first_of_month,
+                ),
+            )
             .group_by(TicketCategoryModel.name)
+            .order_by(TicketCategoryModel.name)
             .all()
         )
 
         # 3. Status Breakdown
         status_stats = (
             db.query(TicketStatusModel.name, func.count(Ticket.id))
-            .join(Ticket, Ticket.status_id == TicketStatusModel.id)
-            .filter(Ticket.deleted_at.is_(None))
+            .outerjoin(
+                Ticket,
+                and_(
+                    Ticket.status_id == TicketStatusModel.id, Ticket.is_active.is_(True)
+                ),
+            )
             .group_by(TicketStatusModel.name)
+            .order_by(TicketStatusModel.name)
             .all()
         )
 
@@ -598,17 +673,31 @@ def get_analytics_summary(db: Session = Depends(get_db)):
                 func.to_char(Ticket.resolved_at, "YYYY-MM").label("month"),
                 func.count(Ticket.id).label("count"),
             )
-            .join(TicketStatusModel, Ticket.status_id == TicketStatusModel.id)
             .filter(
-                TicketStatusModel.name == "CLOSED",
                 Ticket.resolved_at.isnot(None),
-                Ticket.deleted_at.is_(None),
+                Ticket.is_active.is_(True),
             )
             .group_by("month")
             .all()
         )
 
-        monthly_map = {row.month: row.count for row in solved_history if row.month}
+        # Generate last 6 months for guaranteed zero-filled timeline on the chart
+        recent_months = []
+        for i in range(5, -1, -1):
+            m = now.month - i
+            y = now.year
+            if m <= 0:
+                m += 12
+                y -= 1
+            recent_months.append(f"{y}-{m:02d}")
+
+        monthly_map = {m: 0 for m in recent_months}
+        for row in solved_history:
+            if row.month:
+                monthly_map[row.month] = row.count
+
+        # Ensure sort order chronological
+        monthly_map = dict(sorted(monthly_map.items()))
 
         return {
             "categories": {name: count for name, count in category_stats},
