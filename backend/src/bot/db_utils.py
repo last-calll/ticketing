@@ -118,6 +118,18 @@ def get_category_options_text() -> str:
         )
 
 
+def get_category_buttons() -> list:
+    from aiogram.types import KeyboardButton
+    with SessionLocal() as db:
+        categories = db.query(TicketCategory).order_by(TicketCategory.id.asc()).all()
+        if not categories:
+            return [[KeyboardButton(text="No categories available")]]
+        buttons = []
+        for category in categories:
+            buttons.append([KeyboardButton(text=category.name)])
+        return buttons
+
+
 def find_vehicle_id(text: str, db: Optional[Session] = None) -> Optional[int]:
     normalized = text.strip().lower()
     if not normalized:
@@ -218,3 +230,63 @@ def create_ticket_for_telegram(
         db.commit()
 
     return {"ticket_id": ticket_id}
+
+
+def get_user_tickets(telegram_chat_id: str) -> list:
+    """Get all active tickets for a user"""
+    with SessionLocal() as db:
+        driver = db.query(Driver).filter(Driver.telegram_chat_id == telegram_chat_id).first()
+        if not driver:
+            return []
+        
+        tickets = (
+            db.query(Ticket, TicketStatus)
+            .join(TicketStatus, Ticket.status_id == TicketStatus.id)
+            .filter(Ticket.driver_id == driver.id, Ticket.is_active.is_(True))
+            .order_by(Ticket.created_at.desc())
+            .all()
+        )
+        
+        result = []
+        for ticket, status in tickets:
+            result.append({
+                "id": ticket.id,
+                "status": status.name,
+                "title": ticket.original_message.split("\n")[0] if ticket.original_message else "N/A"
+            })
+        
+        return result
+
+
+def get_ticket_details(ticket_id: int, telegram_chat_id: str) -> Optional[dict]:
+    """Get detailed information about a specific ticket"""
+    with SessionLocal() as db:
+        driver = db.query(Driver).filter(Driver.telegram_chat_id == telegram_chat_id).first()
+        if not driver:
+            return None
+        
+        ticket = (
+            db.query(Ticket)
+            .filter(Ticket.id == ticket_id, Ticket.driver_id == driver.id)
+            .first()
+        )
+        
+        if not ticket:
+            return None
+        
+        # Parse the original message
+        message_lines = ticket.original_message.split("\n")
+        title = message_lines[0].replace("Title: ", "") if len(message_lines) > 0 else "N/A"
+        description = message_lines[1].replace("Description: ", "") if len(message_lines) > 1 else "N/A"
+        
+        return {
+            "id": ticket.id,
+            "title": title,
+            "description": description,
+            "status": ticket.status.name if ticket.status else "Unknown",
+            "category": ticket.ticket_category.name if ticket.ticket_category else "N/A",
+            "vehicle": f"{ticket.vehicle.license_plate} ({ticket.vehicle.make_model})" if ticket.vehicle else "N/A",
+            "created_at": ticket.created_at.strftime("%Y-%m-%d %H:%M") if ticket.created_at else "N/A",
+            "priority": ticket.priority_level.code if ticket.priority_level else "N/A"
+        }
+

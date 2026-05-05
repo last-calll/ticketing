@@ -16,8 +16,7 @@ async def main():
     
     print("Bot is polling...")
     await bot.set_my_commands([
-        BotCommand(command="start", description="Main Menu"),
-        BotCommand(command="create", description="Create a New Ticket")
+        BotCommand(command="start", description="Main Menu")
     ])
     await dp.start_polling(bot)
 
