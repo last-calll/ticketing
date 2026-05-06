@@ -464,7 +464,7 @@ def resolve_ticket(ticket_id: int, data: TicketResolve, db: Session = Depends(ge
 
     old_status = ticket.status_id
     resolved_status = (
-        db.query(TicketStatusModel).filter(TicketStatusModel.name == "RESOLVED").first()
+        db.query(TicketStatusModel).filter(TicketStatusModel.name == "Resolved").first()
     )
 
     ticket.resolution_type_id = data.resolution_type_id
@@ -479,7 +479,7 @@ def resolve_ticket(ticket_id: int, data: TicketResolve, db: Session = Depends(ge
         event_payload={
             "old_status_id": old_status,
             "new_status_id": resolved_status.id,
-            "action": "RESOLVED",
+            "action": "Resolved",
         },
     )
     db.add(history)

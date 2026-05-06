@@ -191,7 +191,7 @@ INSERT INTO ticketing.ticket_statuses (id, name, description) OVERRIDING SYSTEM 
 (1, 'Created', 'Newly created ticket'),
 (2, 'In progress', 'Triage in progress'),
 (3, 'Resolved', 'Issue fixed, awaiting confirmation'),
-(4, 'CLOSED', 'Issue finalized and archived')
+(4, 'Closed', 'Issue finalized and archived')
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW();
 
 INSERT INTO ticketing.priority_levels (id, code, label, sort_order) OVERRIDING SYSTEM VALUE VALUES
