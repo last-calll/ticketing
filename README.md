@@ -53,6 +53,8 @@ After configuring the `.env` file and creating the bucket/keys in the UI, you ca
 docker compose run --rm s3-checker
 ```
 
+After this, a file `connection_test.txt` should be created inside the bucket.
+
 ## 4. Accessing the Database (pgAdmin)
 
 1. Open pgAdmin, right-click Servers > Register > Server...
