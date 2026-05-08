@@ -22,15 +22,39 @@ Once the build is complete and the containers are running:
 - **Frontend:** [http://localhost:5173](http://localhost:5173)
 - **Backend API:** [http://localhost:8000](http://localhost:8000)
 - **Interactive API Docs:** [http://localhost:8000/docs](http://localhost:8000/docs)
- 
-## 3. Database Management
-### Initial Setup (Seeding)
-Run this to create categories and the initial admin user:
+
+## 3. S3 Object Storage Setup
+
+### S3 Settings
+
+1. **Configure Admin Credentials**: Ensure `RUSTFS_ACCESS_KEY` and `RUSTFS_SECRET_KEY` are defined in your `.env` file. These serve as your dashboard login username and password.
+2. **Start the Service**: Launch the `s3` container via `docker compose up -d s3` (or start the entire stack).
+3. **Access the Console**: Navigate to <http://localhost:9001> and log in using the `RUSTFS_ACCESS_KEY` as the username and `RUSTFS_SECRET_KEY` as the password.
+4. **Generate Application Access Keys**:
+   1. In the left-hand sidebar, navigate to **Access Keys** and click **Add access key**.
+   2. Provide a descriptive name (both *Access key* and *Name*) (e.g., `last_call_dev`).
+   3. **Important**: Copy the generated Access Key and Secret Key immediately, as they are only displayed once.
+   4. Map these values to `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in your `.env` file.
+5. **Initialize the Storage Bucket**:
+   1. In the left-hand sidebar, select **Browser** and click **Create bucket**.
+   2. Enter a bucket name (e.g., `last-call-dev-media`).
+   3. Check the **Version** and **Bucket quota** (e.g., 20 GB) checkboxes.
+   4. Update the `AWS_S3_BUCKET` variable in your `.env` file with this name.
+6. **Verify Configuration**: Ensure all environment variables in `.env` match the keys and bucket name you just created.
+7. **Apply Changes**: Run `docker compose restart` to ensure the backend and bot services pick up the new credentials.
+
+**Note**: If you tear down the environment using `docker compose down -v`, the S3 volumes will be deleted, and you will need to repeat this setup process.
+
+### Verifying S3 Connection
+
+After configuring the `.env` file and creating the bucket/keys in the UI, you can verify the connection by running:
 
 ```bash
-docker compose exec backend python -m src.seed
+docker compose run --rm s3-checker
 ```
-### Accessing the Database (pgAdmin)
+
+## 4. Accessing the Database (pgAdmin)
+
 1. Open pgAdmin, right-click Servers > Register > Server...
 2. General Tab: put any name.
 3. Connection Tab:
@@ -39,9 +63,9 @@ docker compose exec backend python -m src.seed
     - **Database:** ticketing_db
     - **Username:** user
     - **Password:** password
-5. Click Save.
+4. Click Save.
 
-## 4. Development Workflow
+## 5. Development Workflow
 
 ### Hot Reloading
 
