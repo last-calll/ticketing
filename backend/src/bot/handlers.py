@@ -1,0 +1,300 @@
+import asyncio
+
+from aiogram import Router, F
+from aiogram.filters import Command, StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import (
+    Message,
+    ReplyKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardRemove,
+)
+
+from src.bot.ai_service import get_ai_response
+from src.bot.db_utils import (
+    create_ticket_for_telegram,
+    find_vehicle_id,
+    find_category_id,
+    get_vehicle_options_text,
+    get_category_options_text,
+    get_category_buttons,
+    get_user_tickets,
+    get_ticket_details,
+)
+
+router = Router()
+
+
+# Define FSM States
+class TicketForm(StatesGroup):
+    waiting_for_title = State()
+    waiting_for_description = State()
+    waiting_for_vehicle = State()
+    waiting_for_category = State()
+    waiting_for_media = State()
+    viewing_tickets = State()
+
+
+@router.message(Command("start"))
+async def cmd_start(message: Message, state: FSMContext):
+    await state.clear()
+    kb = [
+        [KeyboardButton(text="🎫 Create New Ticket")],
+        [KeyboardButton(text="📋 Check Ticket Status")]
+    ]
+    keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+    await message.answer(
+        "Hello! I'm your Logistics Assistant.\n\n"
+        "Click the button below to report an issue, or check your ticket status!",
+        reply_markup=keyboard,
+    )
+
+
+@router.message(F.text == "🎫 Create New Ticket", StateFilter("*"))
+async def start_creation(message: Message, state: FSMContext):
+    await state.set_state(TicketForm.waiting_for_title)
+    await message.answer(
+        "What's the issue? (Provide a short title)", reply_markup=ReplyKeyboardRemove()
+    )
+
+
+@router.message(TicketForm.waiting_for_title)
+async def process_title(message: Message, state: FSMContext):
+    await state.update_data(title=message.text)
+    await state.set_state(TicketForm.waiting_for_description)
+    await message.answer("Got it. Now please describe the problem in detail:")
+
+
+@router.message(TicketForm.waiting_for_description)
+async def process_description(message: Message, state: FSMContext):
+    await state.update_data(description=message.text)
+    await state.set_state(TicketForm.waiting_for_vehicle)
+    await message.answer(
+        "Which vehicle is affected? Please enter the license plate:"
+    )
+
+
+@router.message(TicketForm.waiting_for_vehicle)
+async def process_vehicle(message: Message, state: FSMContext):
+    vehicle_text = message.text.strip()
+    vehicle_id = await asyncio.to_thread(find_vehicle_id, vehicle_text)
+
+    if not vehicle_id:
+        await message.answer(
+            "I couldn't match that vehicle. Please enter a valid license plate:"
+        )
+        return
+
+    await state.update_data(vehicle_id=vehicle_id)
+    await state.set_state(TicketForm.waiting_for_category)
+
+    category_buttons = await asyncio.to_thread(get_category_buttons)
+    keyboard = ReplyKeyboardMarkup(keyboard=category_buttons, resize_keyboard=True)
+    await message.answer(
+        "Choose a category for this ticket:",
+        reply_markup=keyboard
+    )
+
+
+@router.message(TicketForm.waiting_for_category)
+async def process_category(message: Message, state: FSMContext):
+    category_text = message.text.strip()
+    category_id = await asyncio.to_thread(find_category_id, category_text)
+
+    if not category_id:
+        category_buttons = await asyncio.to_thread(get_category_buttons)
+        keyboard = ReplyKeyboardMarkup(keyboard=category_buttons, resize_keyboard=True)
+        await message.answer(
+            "I couldn't match that category. Please select from the options:",
+            reply_markup=keyboard
+        )
+        return
+
+    await state.update_data(ticket_category_id=category_id)
+    await state.set_state(TicketForm.waiting_for_media)
+
+    kb = [[KeyboardButton(text="✅ Done (No Media)")]]
+    keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+    await message.answer(
+        "Optional: Send photos or a video. Click 'Done' when finished.",
+        reply_markup=keyboard,
+    )
+
+
+# Capture Media (Photo/Video)
+@router.message(TicketForm.waiting_for_media, F.photo | F.video)
+async def handle_media(message: Message, state: FSMContext):
+    data = await state.get_data()
+    media_list = data.get("media_ids", [])
+
+    file_id = message.photo[-1].file_id if message.photo else message.video.file_id
+    media_list.append(file_id)
+
+    await state.update_data(media_ids=media_list)
+    await message.answer(
+        f"Attached {len(media_list)} file(s). Send more or click 'Done'."
+    )
+
+
+@router.message(TicketForm.waiting_for_media, F.text == "✅ Done (No Media)")
+async def finalize_ticket(message: Message, state: FSMContext):
+    user_data = await state.get_data()
+    title = user_data.get("title")
+    description = user_data.get("description")
+    vehicle_id = user_data.get("vehicle_id")
+    ticket_category_id = user_data.get("ticket_category_id")
+
+    if not title or not description or not vehicle_id or not ticket_category_id:
+        await message.answer(
+            "I need a title, description, vehicle, and category to create the ticket. Please try again.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+        await state.clear()
+        return
+
+    try:
+        result = await asyncio.to_thread(
+            create_ticket_for_telegram,
+            title,
+            description,
+            str(message.chat.id),
+            vehicle_id=vehicle_id,
+            ticket_category_id=ticket_category_id,
+        )
+        ticket_id = result.get("ticket_id")
+        await message.answer(
+            f"Ticket submitted successfully! 🚛\nTicket ID: {ticket_id}",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+        
+        # Show post-submission menu
+        kb = [
+            [KeyboardButton(text="🎫 Create New Ticket")],
+            [KeyboardButton(text="📋 Check Ticket Status")]
+        ]
+        keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+        await message.answer(
+            "What would you like to do next?",
+            reply_markup=keyboard,
+        )
+    except Exception as exc:
+        print(f"Ticket creation failed: {exc}")
+        await message.answer(
+            "Sorry, I couldn't save your ticket right now. Please try again later.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+    finally:
+        await state.clear()
+
+
+@router.message(F.text == "📋 Check Ticket Status", StateFilter("*"))
+async def start_status_check(message: Message, state: FSMContext):
+    await state.set_state(TicketForm.viewing_tickets)
+    chat_id = str(message.chat.id)
+    
+    user_tickets = await asyncio.to_thread(get_user_tickets, chat_id)
+    
+    if not user_tickets:
+        await message.answer(
+            "You don't have any tickets yet. Create one by clicking '🎫 Create New Ticket'."
+        )
+        await state.clear()
+        return
+    
+    # Create buttons for each ticket using titles
+    kb = []
+    ticket_lookup = {}
+    for ticket in user_tickets:
+        button_text = f"{ticket['title']} ({ticket['status']})"
+        ticket_lookup[button_text] = ticket['id']
+        kb.append([KeyboardButton(text=button_text)])
+    kb.append([KeyboardButton(text="🔙 Back")])
+
+    await state.update_data(ticket_lookup=ticket_lookup)
+    keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+    await message.answer(
+        "Select a ticket to view details:",
+        reply_markup=keyboard,
+    )
+
+
+@router.message(TicketForm.viewing_tickets)
+async def show_ticket_details(message: Message, state: FSMContext):
+    try:
+        ticket_text = message.text
+        data = await state.get_data()
+        ticket_lookup = data.get("ticket_lookup", {})
+        ticket_id = ticket_lookup.get(ticket_text)
+
+        if not ticket_id:
+            if message.text == "🔙 Back":
+                return await back_to_main(message, state)
+            await message.answer("I couldn't find that ticket. Please choose one from the list.")
+            return
+
+        chat_id = str(message.chat.id)
+        ticket_details = await asyncio.to_thread(get_ticket_details, ticket_id, chat_id)
+
+        if not ticket_details:
+            await message.answer("Ticket not found or access denied.")
+            return
+
+        details_text = format_ticket_details(ticket_details)
+        await message.answer(details_text, parse_mode="HTML")
+
+        kb = [
+            [KeyboardButton(text="🔙 Back")]
+        ]
+        keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+        await message.answer(
+            "You can go back to the main menu:",
+            reply_markup=keyboard,
+        )
+    except Exception as e:
+        print(f"Error showing ticket details: {e}")
+        await message.answer("Error retrieving ticket details.")
+
+
+@router.message(TicketForm.viewing_tickets, F.text.in_(["🔙 Back"]))
+async def back_to_main(message: Message, state: FSMContext):
+    kb = [
+        [KeyboardButton(text="🎫 Create New Ticket")],
+        [KeyboardButton(text="📋 Check Ticket Status")]
+    ]
+    keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+    await message.answer(
+        "Main menu",
+        reply_markup=keyboard,
+    )
+    await state.clear()
+
+
+def format_ticket_details(ticket: dict) -> str:
+    """Format ticket details for display"""
+    status_emoji = {
+        "OPEN": "🟢",
+        "IN_PROGRESS": "🔵", 
+        "PENDING": "🟡",
+        "RESOLVED": "✅"
+    }
+    emoji = status_emoji.get(ticket.get("status", "OPEN"), "⚪")
+    
+    return (
+        f"{emoji} <b>Status:</b> {ticket.get('status', 'Unknown')}\n"
+        f"<b>Category:</b> {ticket.get('category', 'N/A')}\n"
+        f"<b>Vehicle:</b> {ticket.get('vehicle', 'N/A')}\n"
+        f"<b>Title:</b> {ticket.get('title', 'N/A')}\n"
+        f"<b>Description:</b> {ticket.get('description', 'N/A')}\n"
+        f"<b>Created:</b> {ticket.get('created_at', 'N/A')}\n"
+    )
+
+
+# AI Chat Handler (Only triggers if NOT in a ticket-creation state)
+@router.message(F.text)
+async def handle_chat(message: Message, state: FSMContext):
+    current_state = await state.get_state()
+    if current_state is None:
+        await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
+        ai_answer = await get_ai_response(message.text)
+        await message.answer(ai_answer)

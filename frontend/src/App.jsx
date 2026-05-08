@@ -7,38 +7,71 @@ import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearSca
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement);
 
 function App() {
-  const statusFlow = {
-    'OPEN': ['IN_PROGRESS', 'RESOLVED', 'CLOSED'],
-    'IN_PROGRESS': ['RESOLVED', 'OPEN'],
-    'RESOLVED': ['CLOSED', 'IN_PROGRESS'],
-    'CLOSED': ['OPEN']
-  };
-
-  // Roles are now just OPERATOR and MANAGER
   const [role, setRole] = useState('OPERATOR');
   const [tickets, setTickets] = useState([]);
   const [analytics, setAnalytics] = useState(null);
-  const [statusDrafts, setStatusDrafts] = useState({});
-  const [updatingTicketId, setUpdatingTicketId] = useState(null);
+
+  // Lookup Data
+  const [categories, setCategories] = useState([]);
+  const [priorities, setPriorities] = useState([]);
+  const [statuses, setStatuses] = useState([]);
+  const [languages, setLanguages] = useState([]);
+  const [resolutionTypes, setResolutionTypes] = useState([]);
+
+  // UI & Filter State
   const [searchTerm, setSearchTerm] = useState('');
   const [history, setHistory] = useState([]);
+  const [historyTicketId, setHistoryTicketId] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [unassignedFilter, setUnassignedFilter] = useState(false);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [categoryView, setCategoryView] = useState('overall');
+  const [expandedTicketId, setExpandedTicketId] = useState(null);
+  const [expandedDetailsId, setExpandedDetailsId] = useState(null);
+  const [comments, setComments] = useState([]);
+  const [newComment, setNewComment] = useState('');
+  const [editingCommentId, setEditingCommentId] = useState(null);
+  const [editingCommentBody, setEditingCommentBody] = useState('');
+
+  // Modals Data
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [createFormData, setCreateFormData] = useState({
+    vehicle_id: '',
+    driver_id: '',
+    ticket_category_id: '',
+    priority_level_id: '',
+    status_id: '',
+    original_message_lang_id: '',
+    original_message: ''
+  });
+
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editFormData, setEditFormData] = useState({
+    id: null,
+    staff_id: 1,
+    ticket_category_id: '',
+    priority_level_id: '',
+    resolution_type_id: '',
+    description_translated: '',
+    ai_suggestion: '',
+    resolution_notes: '',
+    assignee_id: '',
+    operator_id: '',
+  });
+
+  const [isResolveModalOpen, setIsResolveModalOpen] = useState(false);
+  const [resolveFormData, setResolveFormData] = useState({
+    id: null,
+    resolution_type_id: '',
+    resolution_notes: '',
+  });
 
   const refreshTickets = async () => {
     try {
       const res = await api.get('/tickets');
       setTickets(res.data);
-      
-      // Initialize status drafts
-      const drafts = {};
-      res.data.forEach((ticket) => {
-        drafts[ticket.id] = ticket.status;
-      });
-      setStatusDrafts(drafts);
     } catch (err) {
       console.error('Error fetching tickets:', err);
     }
@@ -53,24 +86,49 @@ function App() {
     }
   };
 
-  const fetchHistory = async () => {
+  const loadHistory = async (id) => {
     try {
-      const res = await api.get('/ticket-history');
-      setHistory(res.data);
+      if (id) {
+        const res = await api.get(`/tickets/${id}/history`);
+        setHistory(res.data);
+      } else {
+        const res = await api.get('/ticket-history');
+        setHistory(res.data);
+      }
     } catch (err) {
       console.error('Error fetching history:', err);
+      setHistory([]);
+    }
+  };
+
+  const fetchReferenceData = async () => {
+    try {
+      const [catRes, prioRes, statRes, langRes, resTypeRes] = await Promise.all([
+        api.get('/categories'),
+        api.get('/priorities'),
+        api.get('/statuses'),
+        api.get('/languages'),
+        api.get('/resolution-types')
+      ]);
+      setCategories(catRes.data);
+      setPriorities(prioRes.data);
+      setStatuses(statRes.data);
+      setLanguages(langRes.data);
+      setResolutionTypes(resTypeRes.data);
+    } catch (err) {
+      console.error('Error fetching reference data:', err);
     }
   };
 
   useEffect(() => {
     refreshTickets();
+    fetchReferenceData();
   }, []);
 
-  // Refresh analytics whenever the user switches to Manager mode
   useEffect(() => {
     if (role === 'MANAGER') {
       fetchAnalytics();
-      fetchHistory();
+      loadHistory('');
     }
   }, [role]);
 
@@ -84,74 +142,391 @@ function App() {
     }
   };
 
-  const handleStatusUpdate = async (ticket) => {
-    const newStatus = statusDrafts[ticket.id];
-    if (newStatus === ticket.status) return;
-
-    try {
-      setUpdatingTicketId(ticket.id);
-      await api.patch(`/tickets/${ticket.id}/status`, {
-        new_status: newStatus,
-        changed_by_id: 1, // Placeholder for Manager/Operator ID
-      });
-      await refreshTickets();
-      if (role === 'MANAGER') {
-        await fetchAnalytics();
+  const toggleComments = async (ticketId) => {
+    if (expandedTicketId === ticketId) {
+      setExpandedTicketId(null);
+      setComments([]);
+    } else {
+      setExpandedTicketId(ticketId);
+      try {
+        setEditingCommentId(null);
+        setEditingCommentBody('');
+        const res = await api.get(`/tickets/${ticketId}/comments`);
+        setComments(res.data);
+      } catch (err) {
+        console.error("Error fetching comments:", err);
       }
+    }
+  };
+
+  const handleAddComment = async (ticketId) => {
+    if (!newComment.trim()) return;
+    try {
+      const res = await api.post(`/tickets/${ticketId}/comments`, {
+        body: newComment,
+        staff_id: 1,
+      });
+      setComments([...comments, res.data]);
+      setNewComment('');
     } catch (err) {
-      alert('Status update failed.');
-    } finally {
-      setUpdatingTicketId(null);
+      alert('Failed to add comment.');
+    }
+  };
+
+  const handleEditComment = async (ticketId, commentId) => {
+    try {
+      // Ensure no duplicate api.patch calls here
+      const res = await api.patch(`/tickets/${ticketId}/comments/${commentId}`, {
+        body: editingCommentBody
+      });
+      setComments(comments.map(c => c.id === commentId ? res.data : c));
+      setEditingCommentId(null);
+      setEditingCommentBody('');
+    } catch (err) {
+      alert('Failed to edit comment.');
+    }
+  };
+
+  const handleDeleteComment = async (ticketId, commentId) => {
+    if (!window.confirm('Delete this comment?')) return;
+    try {
+      await api.delete(`/tickets/${ticketId}/comments/${commentId}`);
+      setComments(comments.filter(c => c.id !== commentId));
+      setTickets(tickets.map(t => t.id === ticketId ? { ...t, comments: (t.comments || []).filter(c => c.id !== commentId) } : t));
+    } catch (err) {
+      alert('Failed to delete comment.');
+    }
+  };
+
+  const handleCreateSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api.post('/tickets', {
+        vehicle_id: parseInt(createFormData.vehicle_id),
+        driver_id: parseInt(createFormData.driver_id),
+        ticket_category_id: parseInt(createFormData.ticket_category_id),
+        priority_level_id: parseInt(createFormData.priority_level_id),
+        status_id: parseInt(createFormData.status_id),
+        original_message_lang_id: parseInt(createFormData.original_message_lang_id),
+        original_message: createFormData.original_message
+      });
+      setIsCreateModalOpen(false);
+      setCreateFormData({
+        vehicle_id: '', driver_id: '', ticket_category_id: '', priority_level_id: '',
+        status_id: '', original_message_lang_id: '', original_message: ''
+      });
+      refreshTickets();
+    } catch (err) {
+      alert('Failed to create ticket: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
+    }
+  };
+
+  const openEditModal = (t) => {
+    setEditFormData({
+      id: t.id,
+      staff_id: 1,
+      ticket_category_id: t.ticket_category_id || '',
+      priority_level_id: t.priority_level_id || '',
+      resolution_type_id: t.resolution_type_id || '',
+      description_translated: t.description_translated || '',
+      ai_suggestion: t.ai_suggestion || '',
+      resolution_notes: t.resolution_notes || '',
+      assignee_id: t.assignee_id || '',
+      operator_id: t.operator ? t.operator.id : '',
+    });
+    setIsEditModalOpen(true);
+  };
+
+  const handleEditSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const payload = { staff_id: editFormData.staff_id };
+      if (editFormData.ticket_category_id) payload.ticket_category_id = parseInt(editFormData.ticket_category_id);
+      if (editFormData.priority_level_id) payload.priority_level_id = parseInt(editFormData.priority_level_id);
+      if (editFormData.resolution_type_id) payload.resolution_type_id = parseInt(editFormData.resolution_type_id);
+      if (editFormData.description_translated !== '') payload.description_translated = editFormData.description_translated;
+      if (editFormData.ai_suggestion !== '') payload.ai_suggestion = editFormData.ai_suggestion;
+      if (editFormData.resolution_notes !== '') payload.resolution_notes = editFormData.resolution_notes;
+
+      await api.patch(`/tickets/${editFormData.id}`, payload);
+
+      if (editFormData.assignee_id !== '') {
+        await api.patch(`/tickets/${editFormData.id}/assign`, { assignee_id: parseInt(editFormData.assignee_id) });
+      }
+
+      if (editFormData.operator_id !== '') {
+        await api.patch(`/tickets/${editFormData.id}/operator`, { operator_id: parseInt(editFormData.operator_id), staff_id: editFormData.staff_id });
+      } else {
+        await api.patch(`/tickets/${editFormData.id}/operator`, { operator_id: null, staff_id: editFormData.staff_id });
+      }
+
+      setIsEditModalOpen(false);
+      refreshTickets();
+    } catch (err) {
+      alert('Failed to update ticket: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
+    }
+  };
+
+  const openResolveModal = (t) => {
+    setResolveFormData({
+      id: t.id,
+      resolution_type_id: t.resolution_type_id || '',
+      resolution_notes: t.resolution_notes || ''
+    });
+    setIsResolveModalOpen(true);
+  };
+
+  const handleResolveSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api.patch(`/tickets/${resolveFormData.id}/resolve`, {
+        resolution_type_id: parseInt(resolveFormData.resolution_type_id),
+        resolution_notes: resolveFormData.resolution_notes,
+        staff_id: 1
+      });
+      setIsResolveModalOpen(false);
+      refreshTickets();
+    } catch (err) {
+      alert('Failed to resolve ticket: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
+    }
+  };
+
+  const handleReopenTicket = async (ticketId) => {
+    try {
+      await api.patch(`/tickets/${ticketId}/status`, {
+        status: 'IN_PROGRESS',
+        staff_id: 1
+      });
+      refreshTickets();
+    } catch (err) {
+      alert('Failed to reopen ticket: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
+    }
+  };
+
+  const handleClaimOperator = async (ticketId) => {
+    try {
+      await api.patch(`/tickets/${ticketId}/operator`, { operator_id: 1, staff_id: 1 });
+      refreshTickets();
+    } catch (err) {
+      alert('Failed to claim ticket as operator: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
+    }
+  };
+
+  const handleDropOperator = async (ticketId) => {
+    try {
+      await api.patch(`/tickets/${ticketId}/operator`, { operator_id: null, staff_id: 1 });
+      refreshTickets();
+    } catch (err) {
+      alert('Failed to drop/remove operator: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
     }
   };
 
   const displayedTickets = tickets.filter((t) => {
-    if (searchTerm && !t.vehicle_id.toLowerCase().includes(searchTerm.toLowerCase())) return false;
-    if (priorityFilter && t.priority !== priorityFilter) return false;
-    if (statusFilter && t.status !== statusFilter) return false;
+    const searchTarget = t.vehicle?.license_plate || '';
+    if (searchTerm && !searchTarget.toLowerCase().includes(searchTerm.toLowerCase())) return false;
+    if (priorityFilter && t.priority?.code !== priorityFilter) return false;
+    if (statusFilter && t.status?.name !== statusFilter) return false;
     if (dateFrom && new Date(t.created_at) < new Date(dateFrom)) return false;
     if (dateTo && new Date(t.created_at) > new Date(dateTo)) return false;
+    if (unassignedFilter && t.operator) return false;
     return true;
   });
 
-  const urgentTickets = displayedTickets.filter(t => t.priority === 'URGENT' || t.priority === 'HIGH');
-  const regularTickets = displayedTickets.filter(t => t.priority !== 'URGENT' && t.priority !== 'HIGH');
+  const activeTickets = displayedTickets.filter(t => t.status?.name !== 'RESOLVED' && t.status?.name !== 'CLOSED');
+  const completedTickets = displayedTickets.filter(t => t.status?.name === 'RESOLVED' || t.status?.name === 'CLOSED');
+
+  let myTickets = [];
+  let generalTickets = [];
+
+  if (role === 'OPERATOR') {
+    myTickets = activeTickets.filter(t => t.operator?.id === 1);
+    // General tickets for an operator are only the unassigned ones
+    generalTickets = activeTickets.filter(t => !t.operator);
+  } else { // MANAGER
+    // Manager sees all active tickets in the general pool
+    generalTickets = activeTickets;
+  }
+
+  // Separate urgent and regular tickets correctly without redeclaration
+  const urgentTickets = generalTickets.filter(t => t.priority?.code === 'URGENT' || t.priority?.code === 'HIGH');
+  const regularTickets = generalTickets.filter(t => t.priority?.code !== 'URGENT' && t.priority?.code !== 'HIGH');
 
   const renderTicketCard = (t) => {
-    const priorityClass = (t.priority === 'HIGH' || t.priority === 'URGENT') ? 'high-priority' : 'low-priority';
-    const availableOptions = statusFlow[t.status] || [];
+    const priorityClass = (t.priority?.code === 'HIGH' || t.priority?.code === 'URGENT') ? 'high-priority' : 'low-priority';
+    const currentStatus = t.status?.name;
+    const shortTitle = t.title ? (t.title.length > 40 ? t.title.substring(0, 40) + '...' : t.title) : 'Untitled Problem';
 
     return (
       <div key={t.id} className={`ticket-item ${priorityClass}`}>
         <div className="ticket-header">
-          <span className="ticket-title">{t.title}</span>
+          <span className="ticket-title" title={t.title}>{shortTitle}</span>
           <div className="header-actions">
-            <span className="badge">{t.status}</span>
-            <button onClick={() => handleDelete(t.id)} className="btn-delete">Delete</button>
+            <span className="badge">{currentStatus}</span>
+
+            {role !== 'MANAGER' && !t.operator && (
+              <button onClick={() => handleClaimOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#8b5cf6', color: 'white', border: 'none' }}>Claim Operator</button>
+            )}
+            {role !== 'MANAGER' && t.operator && t.operator.id === 1 && (
+              <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none' }}>Drop Ticket</button>
+            )}
+            {role === 'MANAGER' && t.operator && (
+              <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none' }}>Remove Operator</button>
+            )}
+
+            <button onClick={() => openEditModal(t)} className="btn-status" style={{ marginLeft: '10px' }}>Edit</button>
+
+            {currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
+              <button onClick={() => openResolveModal(t)} className="btn-status" style={{ marginLeft: '5px', background: '#10b981', color: 'white', border: 'none' }}>Resolve</button>
+            )}
+            {currentStatus === 'RESOLVED' && (
+              <button onClick={() => handleReopenTicket(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#f5a623', color: 'white', border: 'none' }}>Revert Resolve</button>
+            )}
+
+            <button onClick={() => handleDelete(t.id)} className="btn-delete" style={{ marginLeft: '5px' }}>Delete</button>
           </div>
         </div>
-        <p className="ticket-meta"><strong>Vehicle:</strong> {t.vehicle_id} | <strong>Priority:</strong> {t.priority}</p>
-        
-        <div className="status-row">
-          <select
-            value={statusDrafts[t.id] || t.status}
-            onChange={(e) => setStatusDrafts({ ...statusDrafts, [t.id]: e.target.value })}
-          >
-            <option value={t.status}>{t.status} (Current)</option>
-            {availableOptions.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-          </select>
-          <button 
-            className="btn-status" 
-            onClick={() => handleStatusUpdate(t)}
-            disabled={updatingTicketId === t.id}
-          >
-            {updatingTicketId === t.id ? '...' : 'Update'}
+        <p className="ticket-meta"><strong>Vehicle:</strong> {t.vehicle?.license_plate || 'Unknown'} | <strong>Priority:</strong> {t.priority?.label}</p>
+
+        <div className="ticket-actions" style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #eee', display: 'flex', gap: '10px' }}>
+          <button onClick={() => toggleComments(t.id)} className="btn-status">
+            {expandedTicketId === t.id ? 'Hide Comments' : 'View Comments'}
+          </button>
+          <button onClick={() => setExpandedDetailsId(expandedDetailsId === t.id ? null : t.id)} className="btn-status" style={{ background: '#4a90e2', color: 'white', border: 'none' }}>
+            {expandedDetailsId === t.id ? 'Hide Details' : 'View Details'}
           </button>
         </div>
-        <p className="ticket-desc">{t.description}</p>
+
+        {expandedDetailsId === t.id && (
+          <div className="details-section" style={{ marginTop: '15px', padding: '15px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.9em', color: '#333' }}>
+            <h4 style={{ margin: '0 0 15px 0', color: '#1e293b' }}>Comprehensive Information</h4>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '15px', marginBottom: '15px' }}>
+              {/* Classification Block */}
+              <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+                <h5 style={{ margin: '0 0 8px 0', borderBottom: '1px solid #f1f5f9', paddingBottom: '4px', color: '#475569' }}>Classification</h5>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <div><strong>Title:</strong> {t.title || 'None'}</div>
+                  <div><strong>Status:</strong> {t.status ? `${t.status.name}` : 'None'}</div>
+                  <div><strong>Priority:</strong> {t.priority ? t.priority.label : 'None'}</div>
+                  <div><strong>Category:</strong> {t.category ? `${t.category.name}` : 'None'}</div>
+                  <div><strong>Orig. Language:</strong> {t.original_message_lang ? t.original_message_lang.name : 'None'}</div>
+                </div>
+              </div>
+
+              {/* Entities Block */}
+              <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+                <h5 style={{ margin: '0 0 8px 0', borderBottom: '1px solid #f1f5f9', paddingBottom: '4px', color: '#475569' }}>Entities Involved</h5>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <div><strong>Vehicle:</strong> {t.vehicle ? `${t.vehicle.license_plate} (${t.vehicle.make_model})` : 'None'}</div>
+                  <div><strong>Driver:</strong> {t.driver ? t.driver.full_name : 'None'}</div>
+                  <div><strong>Contact:</strong> {t.driver ? `${t.driver.phone_number || 'No Phone'}, TG: ${t.driver.telegram_chat_id}` : 'None'}</div>
+                  <div><strong>Operator:</strong> {t.operator ? t.operator.full_name : 'Unassigned'}</div>
+                  <div><strong>Assignee:</strong> {t.assignee ? t.assignee.full_name : 'Unassigned'}</div>
+                </div>
+              </div>
+
+              {/* Timeline & Resolution Block */}
+              <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+                <h5 style={{ margin: '0 0 8px 0', borderBottom: '1px solid #f1f5f9', paddingBottom: '4px', color: '#475569' }}>Timeline & Resolution</h5>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <div><strong>Reported:</strong> {t.created_at ? new Date(t.created_at).toLocaleString() : 'None'}</div>
+                  <div><strong>Updated:</strong> {t.updated_at ? new Date(t.updated_at).toLocaleString() : 'None'}</div>
+                  <div><strong>Res. Type:</strong> {t.resolution_type ? `${t.resolution_type.name}` : 'None'}</div>
+                </div>
+              </div>
+            </div>
+
+            {/* Content Blocks */}
+            <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0', marginBottom: '10px' }}>
+              <h5 style={{ margin: '0 0 8px 0', color: '#475569' }}>Original Message</h5>
+              <p style={{ margin: 0 }}>{t.original_message || 'None'}</p>
+            </div>
+
+            <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0', marginBottom: '10px' }}>
+              <h5 style={{ margin: '0 0 8px 0', color: '#475569' }}>Description</h5>
+              <p style={{ margin: 0 }}>{t.description_translated || 'None'}</p>
+            </div>
+
+            <div style={{ background: '#f0fdf4', padding: '12px', borderRadius: '6px', border: '1px solid #bbf7d0', marginBottom: '10px' }}>
+              <h5 style={{ margin: '0 0 8px 0', color: '#166534' }}>🤖 AI Insight</h5>
+              <p style={{ margin: 0, color: '#15803d' }}>{t.ai_suggestion || 'None'}</p>
+            </div>
+
+            <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0', marginBottom: '10px' }}>
+              <h5 style={{ margin: '0 0 8px 0', color: '#475569' }}>Resolution Notes</h5>
+              <p style={{ margin: 0 }}>{t.resolution_notes || 'None'}</p>
+            </div>
+
+            <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+              <h5 style={{ margin: '0 0 8px 0', color: '#475569' }}>Attachments</h5>
+              {t.attachments && t.attachments.length > 0 ? (
+                <ul style={{ margin: '0', paddingLeft: '20px' }}>
+                  {t.attachments.map((a) => (
+                    <li key={a.id}>
+                      <a href={a.s3_object_key} target="_blank" rel="noreferrer" style={{ color: '#2563eb' }}>{a.file_name}</a> <span style={{ color: '#64748b' }}>({a.file_type || 'Unknown Type'})</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div style={{ color: '#64748b' }}>None</div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {expandedTicketId === t.id && (
+          <div className="comments-section" style={{ marginTop: '15px', padding: '10px', backgroundColor: '#f9fafb', borderRadius: '6px' }}>
+            <h4 style={{ margin: '0 0 10px 0' }}>Comments</h4>
+            <div className="comments-list" style={{ marginBottom: '10px', maxHeight: '150px', overflowY: 'auto' }}>
+              {comments.length === 0 ? <p style={{ fontSize: '0.9em', color: '#666' }}>No comments yet.</p> : comments.map(c => (
+                <div key={c.id} className="comment-item" style={{ marginBottom: '8px', paddingBottom: '8px', borderBottom: '1px solid #ddd' }}>
+                  {editingCommentId === c.id ? (
+                    <div style={{ display: 'flex', gap: '5px', marginTop: '5px' }}>
+                      <input
+                        type="text"
+                        value={editingCommentBody}
+                        onChange={(e) => setEditingCommentBody(e.target.value)}
+                        style={{ flex: 1, padding: '4px', borderRadius: '4px', border: '1px solid #ccc' }}
+                      />
+                      <button onClick={() => handleEditComment(t.id, c.id)} className="btn-mini">Save</button>
+                      <button onClick={() => setEditingCommentId(null)} className="btn-mini" style={{ background: '#999' }}>Cancel</button>
+                    </div>
+                  ) : (
+                    <>
+                      <strong style={{ fontSize: '0.85em', color: '#4a90e2' }}>Staff Record:</strong>
+                      <span style={{ fontSize: '0.9em', marginLeft: '5px' }}>{c.body}</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px' }}>
+                        <div style={{ fontSize: '0.75em', color: '#999' }}>{new Date(c.created_at).toLocaleString()}</div>
+                        <div style={{ display: 'flex', gap: '5px' }}>
+                          <button onClick={() => { setEditingCommentId(c.id); setEditingCommentBody(c.body); }} className="btn-mini" style={{ padding: '2px 5px', fontSize: '0.75rem', background: 'transparent', color: '#4a90e2', border: '1px solid #4a90e2' }}>Edit</button>
+                          <button onClick={() => handleDeleteComment(t.id, c.id)} className="btn-mini" style={{ padding: '2px 5px', fontSize: '0.75rem', background: 'transparent', color: '#d9534f', border: '1px solid #d9534f' }}>Delete</button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="add-comment" style={{ display: 'flex', gap: '10px' }}>
+              <input type="text" value={newComment} onChange={(e) => setNewComment(e.target.value)} placeholder="Add a note..." style={{ flex: 1, padding: '6px', borderRadius: '4px', border: '1px solid #ccc' }} />
+              <button onClick={() => handleAddComment(t.id)} className="btn-status">Submit</button>
+            </div>
+          </div>
+        )}
       </div>
     );
   };
+
+  const modalOverlayStyle = {
+    position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh',
+    backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000
+  };
+  const modalContentStyle = {
+    background: 'white', padding: '30px', borderRadius: '10px', width: '600px', maxHeight: '90vh', overflowY: 'auto',
+    display: 'flex', flexDirection: 'column', gap: '20px', color: '#333', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)'
+  };
+  const inputStyle = { padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1', width: '100%', boxSizing: 'border-box', fontSize: '14px' };
+  const labelStyle = { display: 'block', marginBottom: '5px', fontWeight: '600', color: '#475569', fontSize: '14px' };
 
   return (
     <div className="container">
@@ -169,47 +544,34 @@ function App() {
       {role === 'MANAGER' && analytics && (
         <section className="manager-dashboard-v2">
           <div className="analytics-grid">
-            
-            {/* CARD 1: Quick Stats */}
-            <div className="stat-card highlights">
-              <div className="mini-stat">
-                <label>Total Active</label>
-                <p>{tickets.length}</p>
+            <div className="stat-card highlights" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              <div className="mini-stat" style={{ borderBottom: '1px solid #eee', paddingBottom: '15px', marginBottom: '15px' }}>
+                <label style={{ fontSize: '1.2em', color: '#64748b' }}>Total Active</label>
+                <p style={{ fontSize: '2.5em', margin: '5px 0', fontWeight: 'bold' }}>{tickets.length}</p>
               </div>
               <div className="mini-stat">
-                <label>Urgent</label>
-                <p className="text-red">{tickets.filter(t => t.priority === 'URGENT').length}</p>
+                <label style={{ fontSize: '1.2em', color: '#64748b' }}>Urgent</label>
+                <p className="text-red" style={{ fontSize: '2.5em', margin: '5px 0', fontWeight: 'bold', color: '#ef4444' }}>{tickets.filter(t => t.priority?.code === 'URGENT').length}</p>
               </div>
             </div>
 
-            {/* CARD 2: Problem Categories Bar Chart with Toggle */}
             <div className="stat-card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-                <h3 style={{ margin: 0 }}>Problem Categories</h3>
+                <h3 style={{ margin: 0, color: '#334155' }}>Problem Categories</h3>
                 <div className="chart-toggle">
-                  <button 
-                    className={categoryView === 'overall' ? 'active-mini' : 'btn-mini'} 
-                    onClick={() => setCategoryView('overall')}
-                  >Overall</button>
-                  <button 
-                    className={categoryView === 'monthly' ? 'active-mini' : 'btn-mini'} 
-                    onClick={() => setCategoryView('monthly')}
-                  >This Month</button>
+                  <button className={categoryView === 'overall' ? 'active-mini' : 'btn-mini'} onClick={() => setCategoryView('overall')} style={{ padding: '4px 8px', borderRadius: '4px', border: '1px solid #cbd5e1', background: categoryView === 'overall' ? '#e2e8f0' : '#fff', cursor: 'pointer', marginRight: '5px' }}>Overall</button>
+                  <button className={categoryView === 'monthly' ? 'active-mini' : 'btn-mini'} onClick={() => setCategoryView('monthly')} style={{ padding: '4px 8px', borderRadius: '4px', border: '1px solid #cbd5e1', background: categoryView === 'monthly' ? '#e2e8f0' : '#fff', cursor: 'pointer' }}>This Month</button>
                 </div>
               </div>
-
               {analytics && (
                 <Bar
                   data={{
-                    labels: categoryView === 'overall' 
-                      ? Object.keys(analytics.categories || {}) 
-                      : Object.keys(analytics.categories_monthly || {}),
+                    labels: categoryView === 'overall' ? Object.keys(analytics.categories || {}) : Object.keys(analytics.categories_monthly || {}),
                     datasets: [{
                       label: categoryView === 'overall' ? 'Total Tickets' : 'Tickets (Current Month)',
-                      data: categoryView === 'overall' 
-                        ? Object.values(analytics.categories || {}) 
-                        : Object.values(analytics.categories_monthly || {}),
-                      backgroundColor: categoryView === 'overall' ? '#4a90e2' : '#f5a623', // Blue for overall, Orange for monthly
+                      data: categoryView === 'overall' ? Object.values(analytics.categories || {}) : Object.values(analytics.categories_monthly || {}),
+                      backgroundColor: categoryView === 'overall' ? '#3b82f6' : '#f59e0b',
+                      borderRadius: 4
                     }]
                   }}
                   options={{ responsive: true, scales: { y: { beginAtZero: true } } }}
@@ -217,9 +579,8 @@ function App() {
               )}
             </div>
 
-            {/* CARD 3: Monthly Solved Histogram */}
             <div className="stat-card">
-              <h3>Problems Solved Each Month</h3>
+              <h3 style={{ margin: '0 0 15px 0', color: '#334155' }}>Problems Solved Each Month</h3>
               {analytics.monthly_solved && (
                 <Bar
                   data={{
@@ -228,27 +589,50 @@ function App() {
                       label: 'Solved',
                       data: Object.values(analytics.monthly_solved),
                       backgroundColor: '#10b981',
+                      borderRadius: 4
                     }]
                   }}
                   options={{ responsive: true, scales: { y: { beginAtZero: true } } }}
                 />
               )}
             </div>
-
           </div>
 
-          <div className="card">
-            <h2>Ticket History</h2>
-            <div className="ticket-list">
-              {history.map(h => (
-                <div key={h.id} className="ticket-item">
-                  <div className="ticket-header">
-                    <span className="ticket-title">{h.ticket_title}</span>
+          <div className="card" style={{ marginTop: '30px', padding: '25px', background: '#fff', borderRadius: '10px', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '15px' }}>
+              <h2 style={{ margin: 0, color: '#1e293b' }}>Ticket History Explorer</h2>
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <input
+                  type="number"
+                  placeholder="Ticket ID (leave blank for all)..."
+                  value={historyTicketId}
+                  onChange={(e) => setHistoryTicketId(e.target.value)}
+                  style={{ ...inputStyle, width: '250px' }}
+                />
+                <button onClick={() => loadHistory(historyTicketId)} className="btn-status" style={{ background: '#3b82f6', color: 'white', padding: '10px 20px' }}>Load</button>
+                <button onClick={() => { setHistoryTicketId(''); loadHistory(''); }} className="btn-status" style={{ background: '#94a3b8', color: 'white', padding: '10px 20px' }}>Clear</button>
+              </div>
+            </div>
+
+            <div className="ticket-list" style={{ maxHeight: '500px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#f8fafc' }}>
+              {history.length === 0 ? (
+                <p style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>No history records found.</p>
+              ) : (
+                history.map(h => (
+                  <div key={h.id} className="ticket-item" style={{ padding: '15px', borderBottom: '1px solid #e2e8f0', margin: 0, borderRadius: 0, background: '#fff' }}>
+                    <div className="ticket-header" style={{ marginBottom: '8px' }}>
+                      <span className="ticket-title" style={{ fontSize: '1.1em', color: '#0f172a' }}>Ticket #{h.ticket_id} - {h.event_type?.name || 'EVENT'}</span>
+                    </div>
+                    <p className="ticket-meta" style={{ margin: '0 0 10px 0', color: '#64748b' }}><strong>Staff ID:</strong> {h.staff_id || 'System'}</p>
+                    <div className="ticket-desc">
+                      <pre style={{ margin: '0 0 10px 0', fontSize: '0.85em', background: '#f1f5f9', padding: '12px', overflowX: 'auto', borderRadius: '6px', color: '#334155', border: '1px solid #e2e8f0' }}>
+                        {JSON.stringify(h.event_payload, null, 2)}
+                      </pre>
+                      <small style={{ color: '#94a3b8' }}>{new Date(h.created_at).toLocaleString()}</small>
+                    </div>
                   </div>
-                  <p className="ticket-meta"><strong>Vehicle:</strong> {h.vehicle_id} | <strong>Status:</strong> {h.old_status} → {h.new_status}</p>
-                  <p className="ticket-desc">{h.event_type} at {new Date(h.created_at).toLocaleString()}</p>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         </section>
@@ -256,40 +640,37 @@ function App() {
 
       <section className="list-section">
         <div className="list-header-row">
-          <h2>Ticket Queue</h2>
-          <input 
-            type="text" 
-            placeholder="Search Vehicle ID..." 
-            className="search-input"
-            onChange={(e) => setSearchTerm(e.target.value)} 
-          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+            <h2>Ticket Queue</h2>
+            <button onClick={() => setIsCreateModalOpen(true)} className="btn-status" style={{ background: '#10b981', color: 'white', border: 'none' }}>+ New Ticket</button>
+          </div>
+          <input type="text" placeholder="Search License Plate..." className="search-input" onChange={(e) => setSearchTerm(e.target.value)} />
         </div>
 
         <div className="filters-row">
           <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
             <option value="">All Priorities</option>
-            <option value="LOW">Low</option>
-            <option value="MEDIUM">Medium</option>
-            <option value="HIGH">High</option>
-            <option value="URGENT">Urgent</option>
+            {priorities.map(p => <option key={p.id} value={p.code}>{p.label}</option>)}
           </select>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="">All Statuses</option>
-            <option value="OPEN">Open</option>
-            <option value="IN_PROGRESS">In Progress</option>
-            <option value="RESOLVED">Resolved</option>
-            <option value="CLOSED">Closed</option>
+            {statuses.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
           </select>
-          <div>
-            <label>From Date:</label>
-            <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
-          </div>
-          <div>
-            <label>To Date:</label>
-            <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
-          </div>
-          <button onClick={() => { setPriorityFilter(''); setStatusFilter(''); setDateFrom(''); setDateTo(''); setSearchTerm(''); }}>Clear Filters</button>
+          <div><label>From Date:</label><input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} /></div>
+          <div><label>To Date:</label><input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} /></div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+            <input type="checkbox" checked={unassignedFilter} onChange={(e) => setUnassignedFilter(e.target.checked)} />
+            Unassigned Only
+          </label>
+          <button onClick={() => { setPriorityFilter(''); setStatusFilter(''); setDateFrom(''); setDateTo(''); setSearchTerm(''); setUnassignedFilter(false); }}>Clear Filters</button>
         </div>
+
+        {role === 'OPERATOR' && myTickets.length > 0 && (
+          <div className="my-activity-zone" style={{ marginBottom: '20px' }}>
+            <h3 className="zone-label" style={{ color: '#8b5cf6' }}>🧑‍💻 My Activity</h3>
+            <div className="ticket-list">{myTickets.map(renderTicketCard)}</div>
+          </div>
+        )}
 
         {urgentTickets.length > 0 && (
           <div className="urgent-zone">
@@ -299,10 +680,140 @@ function App() {
         )}
 
         <div className="standard-zone">
-          <h3 className="zone-label">General</h3>
+          <h3 className="zone-label">General Activity</h3>
           <div className="ticket-list">{regularTickets.map(renderTicketCard)}</div>
         </div>
+
+        {completedTickets.length > 0 && (
+          <div className="completed-zone" style={{ opacity: 0.7, marginTop: '30px' }}>
+            <h3 className="zone-label">✅ Solved / Closed Activity</h3>
+            <div className="ticket-list">{completedTickets.map(renderTicketCard)}</div>
+          </div>
+        )}
       </section>
+
+      {/* CREATE MODAL */}
+      {isCreateModalOpen && (
+        <div style={modalOverlayStyle}>
+          <div style={modalContentStyle}>
+            <h2 style={{ margin: '0 0 5px 0', borderBottom: '2px solid #f1f5f9', paddingBottom: '15px' }}>Create New Ticket</h2>
+            <form onSubmit={handleCreateSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px' }}>
+                <div><label style={labelStyle}>Vehicle ID:</label><input type="number" required style={inputStyle} value={createFormData.vehicle_id} onChange={(e) => setCreateFormData({ ...createFormData, vehicle_id: e.target.value })} /></div>
+                <div><label style={labelStyle}>Driver ID:</label><input type="number" required style={inputStyle} value={createFormData.driver_id} onChange={(e) => setCreateFormData({ ...createFormData, driver_id: e.target.value })} /></div>
+                <div>
+                  <label style={labelStyle}>Category:</label>
+                  <select required style={inputStyle} value={createFormData.ticket_category_id} onChange={(e) => setCreateFormData({ ...createFormData, ticket_category_id: e.target.value })}>
+                    <option value="">-- Select Category --</option>
+                    {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label style={labelStyle}>Priority:</label>
+                  <select required style={inputStyle} value={createFormData.priority_level_id} onChange={(e) => setCreateFormData({ ...createFormData, priority_level_id: e.target.value })}>
+                    <option value="">-- Select Priority --</option>
+                    {priorities.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label style={labelStyle}>Initial Status:</label>
+                  <select required style={inputStyle} value={createFormData.status_id} onChange={(e) => setCreateFormData({ ...createFormData, status_id: e.target.value })}>
+                    <option value="">-- Select Status --</option>
+                    {statuses.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label style={labelStyle}>Language:</label>
+                  <select required style={inputStyle} value={createFormData.original_message_lang_id} onChange={(e) => setCreateFormData({ ...createFormData, original_message_lang_id: e.target.value })}>
+                    <option value="">-- Select Language --</option>
+                    {languages.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div><label style={labelStyle}>Message / Description:</label><textarea required style={{ ...inputStyle, height: '100px', resize: 'vertical' }} value={createFormData.original_message} onChange={(e) => setCreateFormData({ ...createFormData, original_message: e.target.value })} /></div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '15px', paddingTop: '15px', borderTop: '1px solid #f1f5f9' }}>
+                <button type="button" onClick={() => setIsCreateModalOpen(false)} style={{ padding: '10px 15px', cursor: 'pointer', border: '1px solid #cbd5e1', background: '#f8fafc', borderRadius: '6px', fontWeight: '500' }}>Cancel</button>
+                <button type="submit" style={{ padding: '10px 15px', background: '#10b981', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>Create</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* COMPREHENSIVE EDIT MODAL */}
+      {isEditModalOpen && (
+        <div style={modalOverlayStyle}>
+          <div style={modalContentStyle}>
+            <h2 style={{ margin: '0 0 5px 0', color: '#1e293b', borderBottom: '2px solid #f1f5f9', paddingBottom: '15px' }}>Modify Report Data</h2>
+            <form onSubmit={handleEditSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px' }}>
+                <div>
+                  <label style={labelStyle}>Category:</label>
+                  <select style={inputStyle} value={editFormData.ticket_category_id} onChange={(e) => setEditFormData({ ...editFormData, ticket_category_id: e.target.value })}>
+                    <option value="">-- Keep Current --</option>
+                    {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label style={labelStyle}>Priority:</label>
+                  <select style={inputStyle} value={editFormData.priority_level_id} onChange={(e) => setEditFormData({ ...editFormData, priority_level_id: e.target.value })}>
+                    <option value="">-- Keep Current --</option>
+                    {priorities.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label style={labelStyle}>Assignee ID:</label>
+                  <input type="number" style={inputStyle} placeholder="Leave blank for no change" value={editFormData.assignee_id} onChange={(e) => setEditFormData({ ...editFormData, assignee_id: e.target.value })} />
+                </div>
+                <div>
+                  <label style={labelStyle}>Operator ID:</label>
+                  <input type="number" style={inputStyle} placeholder="Leave blank to drop" value={editFormData.operator_id} onChange={(e) => setEditFormData({ ...editFormData, operator_id: e.target.value })} />
+                </div>
+                <div>
+                  <label style={labelStyle}>Resolution Type:</label>
+                  <select style={inputStyle} value={editFormData.resolution_type_id} onChange={(e) => setEditFormData({ ...editFormData, resolution_type_id: e.target.value })}>
+                    <option value="">-- Keep Current --</option>
+                    {resolutionTypes.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              <div><label style={labelStyle}>Description:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.description_translated} onChange={(e) => setEditFormData({ ...editFormData, description_translated: e.target.value })} /></div>
+              <div><label style={labelStyle}>AI Insight Note:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.ai_suggestion} onChange={(e) => setEditFormData({ ...editFormData, ai_suggestion: e.target.value })} /></div>
+              <div><label style={labelStyle}>Resolution Summary:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.resolution_notes} onChange={(e) => setEditFormData({ ...editFormData, resolution_notes: e.target.value })} /></div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '15px', paddingTop: '15px', borderTop: '1px solid #f1f5f9' }}>
+                <button type="button" onClick={() => setIsEditModalOpen(false)} style={{ padding: '10px 15px', cursor: 'pointer', border: '1px solid #cbd5e1', background: '#f8fafc', borderRadius: '6px', fontWeight: '500' }}>Cancel</button>
+                <button type="submit" style={{ padding: '10px 15px', background: '#3b82f6', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>Update Data</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* RESOLVE MODAL */}
+      {isResolveModalOpen && (
+        <div style={modalOverlayStyle}>
+          <div style={{ ...modalContentStyle, width: '500px' }}>
+            <h2 style={{ margin: '0 0 5px 0', borderBottom: '2px solid #f1f5f9', paddingBottom: '15px' }}>Mark as Resolved</h2>
+            <form onSubmit={handleResolveSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+              <div>
+                <label style={labelStyle}>Resolution Type:</label>
+                <select required style={inputStyle} value={resolveFormData.resolution_type_id} onChange={(e) => setResolveFormData({ ...resolveFormData, resolution_type_id: e.target.value })}>
+                  <option value="">-- Select Resolution --</option>
+                  {resolutionTypes.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </select>
+              </div>
+              <div><label style={labelStyle}>Resolution Notes:</label><textarea required style={{ ...inputStyle, height: '100px', resize: 'vertical' }} value={resolveFormData.resolution_notes} onChange={(e) => setResolveFormData({ ...resolveFormData, resolution_notes: e.target.value })} /></div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '15px', paddingTop: '15px', borderTop: '1px solid #f1f5f9' }}>
+                <button type="button" onClick={() => setIsResolveModalOpen(false)} style={{ padding: '10px 15px', cursor: 'pointer', border: '1px solid #cbd5e1', background: '#f8fafc', borderRadius: '6px', fontWeight: '500' }}>Cancel</button>
+                <button type="submit" style={{ padding: '10px 15px', background: '#10b981', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>Resolve</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

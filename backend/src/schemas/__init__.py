@@ -2,25 +2,40 @@ from .ticket import (
     Ticket,
     TicketCreate,
     TicketStatusUpdate,
+    TicketUpdate,
+    TicketResolve,
+    TicketAssignment,
     CommentSchema,
+    CommentCreate,
+    CommentUpdate,
     HistorySchema,
-    AttachmentSchema
+    AttachmentSchema,
+    DriverNested,
 )
-from .user import User, UserCreate
+from .user import DriverCreate, StaffRead
 from .category import Category
 from .priority_level import PriorityLevel
 from .analytics import AnalyticsSummary
 
+TicketCategory = Category
+
 __all__ = [
     "Ticket",
     "TicketCreate",
+    "TicketUpdate",
+    "TicketAssignment",
+    "TicketResolve",
     "TicketStatusUpdate",
     "CommentSchema",
+    "CommentCreate",
+    "CommentUpdate",
     "HistorySchema",
     "AttachmentSchema",
-    "User",
-    "UserCreate",
+    "DriverCreate",
+    "DriverNested",
+    "StaffRead",
     "Category",
+    "TicketCategory",
     "PriorityLevel",
-    "AnalyticsSummary"
+    "AnalyticsSummary",
 ]

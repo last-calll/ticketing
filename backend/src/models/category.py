@@ -3,15 +3,13 @@ from sqlalchemy.orm import relationship
 from src.database import Base
 
 
-class Category(Base):
-    __tablename__ = "categories"
+class TicketCategory(Base):
+    __tablename__ = "ticket_categories"
+    __table_args__ = {"schema": "ticketing"}
 
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, unique=True, index=True, nullable=False)  # e.g., "Technical", "Customs"
+    id = Column(Integer, primary_key=True)
+    name = Column(String, unique=True, nullable=False)  # e.g., "Technical", "Customs"
     description = Column(String, nullable=True)
 
-    # The default priority helps suggest urgency to the operator
-    default_priority = Column(String, default="MEDIUM")
-
     # Link back to tickets
-    tickets = relationship("Ticket", back_populates="category")
+    tickets = relationship("Ticket", back_populates="ticket_category")

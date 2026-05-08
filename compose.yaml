@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     restart: always
     environment:
       - POSTGRES_USER=${POSTGRES_USER}
@@ -10,10 +10,11 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/seed.sql
     networks:
       - app-network
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U user -d ticketing" ]
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -39,6 +40,28 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  bot:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: dev
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
+      - LLM_MODEL_NAME=${LLM_MODEL_NAME}
+      - LLM_API_KEY=${LLM_API_KEY}
+    volumes:
+      - ./backend:/app
+      - /app/.venv
+    networks:
+      - app-network
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["uv", "run", "python", "-m", "src.bot.main_bot"]
+    restart: always
+
   pgadmin:
     image: dpage/pgadmin4
     environment:

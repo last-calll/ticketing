@@ -1,16 +1,15 @@
-from pydantic import BaseModel, EmailStr
-from src.models.types import UserRole
+from pydantic import BaseModel, ConfigDict
+from typing import Optional
 
-class UserBase(BaseModel):
-    email: EmailStr
-    role: UserRole = UserRole.DRIVER
 
-class UserCreate(UserBase):
-    password: str
+class DriverCreate(BaseModel):
+    telegram_chat_id: str
+    full_name: str
+    phone_number: Optional[str] = None
 
-class User(UserBase):
+
+class StaffRead(BaseModel):
     id: int
-    is_active: bool
-
-    class Config:
-        from_attributes = True
+    role: str
+    full_name: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)

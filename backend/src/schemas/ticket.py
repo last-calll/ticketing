@@ -1,62 +1,159 @@
 from pydantic import BaseModel, ConfigDict
-from typing import Optional, List
+from typing import Optional, List, Dict
 from datetime import datetime
-from src.models.types import TicketStatus
+from .category import Category as TicketCategory
+from .priority_level import PriorityLevel
+from .user import StaffRead
+
 
 # --- Child Schemas ---
 class CommentSchema(BaseModel):
     id: int
     ticket_id: int
-    user_id: int
+    staff_id: int
     body: str
     created_at: datetime
+    updated_at: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)
+
+
+class CommentCreate(BaseModel):
+    body: str
+    staff_id: int
+
+
+class CommentUpdate(BaseModel):
+    body: str
+
+
+class HistoryEventTypeNested(BaseModel):
+    id: int
+    name: str
+    description: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
 
 class HistorySchema(BaseModel):
     id: int
-    old_status: Optional[str]
-    new_status: str
-    event_type: str
+    ticket_id: int
+    event_type_id: int
     created_at: datetime
+    staff_id: Optional[int] = None
+    event_type: Optional[HistoryEventTypeNested] = None
+    event_payload: Optional[dict] = None
     model_config = ConfigDict(from_attributes=True)
+
 
 class AttachmentSchema(BaseModel):
     id: int
-    file_url: str
+    ticket_id: int
+    s3_object_key: str
     file_name: str
     file_type: str
-    uploaded_at: datetime
+    created_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
 
 # --- Input Schema (Crucial for Create) ---
 class TicketCreate(BaseModel):
-    title: str
-    description: Optional[str] = None
-    vehicle_id: str
-    category_id: int
-    priority: str = "MEDIUM"
-    creator_id: int
+    vehicle_id: int
+    driver_id: int
+    ticket_category_id: int
+    priority_level_id: int
+    status_id: int
+    original_message_lang_id: int
+    original_message: str
+
 
 class TicketStatusUpdate(BaseModel):
-    new_status: TicketStatus
-    changed_by_id: int
+    status: str
+    staff_id: int
+
+
+class TicketUpdate(BaseModel):
+    staff_id: int
+    ticket_category_id: Optional[int] = None
+    priority_level_id: Optional[int] = None
+    resolution_type_id: Optional[int] = None
+    description_translated: Optional[str] = None
+    ai_suggestion: Optional[str] = None
+    resolution_notes: Optional[str] = None
+
+
+class TicketAssignment(BaseModel):
+    assignee_id: int
+
+
+class TicketResolve(BaseModel):
+    resolution_type_id: int
+    resolution_notes: str
+    staff_id: int
+
+
+# --- Output Nested Schemas ---
+class VehicleNested(BaseModel):
+    id: int
+    license_plate: str
+    make_model: str
+    model_config = ConfigDict(from_attributes=True)
+
+
+class DriverNested(BaseModel):
+    id: int
+    telegram_chat_id: str
+    full_name: Optional[str] = None
+    phone_number: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ResolutionTypeNested(BaseModel):
+    id: int
+    name: str
+    description: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class LanguageNested(BaseModel):
+    id: int
+    code: str
+    name: str
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TicketStatus(BaseModel):
+    id: int
+    name: str
+    description: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
 
 # --- Output Schema ---
 class Ticket(BaseModel):
     id: int
-    title: str
-    description: Optional[str]
-    vehicle_id: str
-    status: TicketStatus
-    priority: str
-    category_id: int
-    creator_id: int
+    vehicle_id: int
+    driver_id: int
+    ticket_category_id: int
+    priority_level_id: int
+    status_id: int
+    original_message: str
     created_at: datetime
     updated_at: datetime
-
-    # These use the Child Schemas defined above
-    comments: List[CommentSchema] = []
-    history: List[HistorySchema] = []
-    attachments: List[AttachmentSchema] = []
-
+    operator_id: Optional[int] = None
+    assignee_id: Optional[int] = None
+    resolution_type_id: Optional[int] = None
+    description_translated: Optional[str] = None
+    ai_suggestion: Optional[str] = None
+    resolution_notes: Optional[str] = None
+    title: Optional[str] = None
+    priority: Optional[PriorityLevel] = None
+    status: Optional[TicketStatus] = None
+    category: Optional[TicketCategory] = None
+    original_message_lang: Optional[LanguageNested] = None
+    vehicle: Optional[VehicleNested] = None
+    driver: Optional[DriverNested] = None
+    operator: Optional[StaffRead] = None
+    assignee: Optional[StaffRead] = None
+    resolution_type: Optional[ResolutionTypeNested] = None
+    comments: Optional[List[CommentSchema]] = []
+    attachments: Optional[List[AttachmentSchema]] = []
     model_config = ConfigDict(from_attributes=True)
