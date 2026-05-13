@@ -25,6 +25,11 @@ services:
       target: dev
     environment:
       - DATABASE_URL=${DATABASE_URL}
+      - AWS_S3_ENDPOINT_URL=${AWS_S3_ENDPOINT_URL}
+      - AWS_S3_BUCKET=${AWS_S3_BUCKET}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_REGION=${AWS_REGION}  # not needed for rustfs but needed for boto3
       - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
       - LLM_MODEL_NAME=${LLM_MODEL_NAME}
       - LLM_API_KEY=${LLM_API_KEY}
@@ -48,6 +53,11 @@ services:
       target: dev
     environment:
       - DATABASE_URL=${DATABASE_URL}
+      - AWS_S3_ENDPOINT_URL=${AWS_S3_ENDPOINT_URL}
+      - AWS_S3_BUCKET=${AWS_S3_BUCKET}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_REGION=${AWS_REGION}  # not needed for rustfs but needed for boto3
       - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
       - LLM_MODEL_NAME=${LLM_MODEL_NAME}
       - LLM_API_KEY=${LLM_API_KEY}
@@ -93,6 +103,40 @@ services:
     tty: true        # Enables TTY for better logging
     networks:
       - app-network
+  
+  s3:
+    image: rustfs/rustfs:1.0.0-beta.1
+    ports:
+      - 9000:9000
+      - 9001:9001
+    volumes:
+      - s3_data:/data
+    environment:
+      - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY}  # UI Dashboard username
+      - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY}  # UI Dashboard password
+      - RUSTFS_CONSOLE_ENABLE=true
+    networks:
+      - app-network
+
+  s3-checker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: dev
+    environment:
+      - AWS_S3_ENDPOINT_URL=${AWS_S3_ENDPOINT_URL}
+      - AWS_S3_BUCKET=${AWS_S3_BUCKET}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_REGION=${AWS_REGION}
+    volumes:
+      - ./backend:/app
+      - /app/.venv
+    networks:
+      - app-network
+    depends_on:
+      - s3
+    command: ["uv", "run", "python", "src/check_s3.py"]
 
 networks:
   app-network:
@@ -101,3 +145,4 @@ networks:
 volumes:
   postgres_data:
   pgadmin-data:
+  s3_data:
