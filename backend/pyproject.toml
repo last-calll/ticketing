@@ -14,10 +14,7 @@ dependencies = [
     "litellm>=1.83.10",
     "aiogram>=3.27.0",
     "pgvector>=0.4.2",
-<<<<<<< HEAD
     "mistralai>=2.4.5",
-=======
->>>>>>> dev
     "boto3>=1.43.6",
 ]
 
