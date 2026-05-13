@@ -26,6 +26,12 @@ CATEGORIES:
 PRIORITIES:
 {json.dumps(priorities, indent=2)}
 
+Priority Guidelines:
+- LOW: Minor issues that don't affect operations (e.g., cosmetic damage, routine maintenance)
+- MEDIUM: Issues that cause some inconvenience but can be worked around (e.g., minor mechanical problems, paperwork delays)
+- HIGH: Issues that significantly impact operations but aren't emergencies (e.g., vehicle breakdowns, major delays)
+- URGENT: Critical emergencies requiring immediate attention (e.g., accidents, breakdowns blocking routes, safety hazards)
+
 Return ONLY a JSON object with exactly these fields:
 - ticket_category_id (int)
 - priority_level_id (int)
@@ -42,8 +48,12 @@ Use a short title (5-10 words). Do not include any additional text, explanation,
         
         content = response.choices[0].message.content
         if isinstance(content, dict):
-            return content
-        return json.loads(content)
+            result = content
+        else:
+            result = json.loads(content)
+        
+        print(f"[AI] Raw response: {result}")
+        return result
 
 
 async def get_ai_response(text: str) -> str:
