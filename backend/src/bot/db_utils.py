@@ -130,6 +130,23 @@ def get_category_buttons() -> list:
         return buttons
 
 
+def get_ai_lookup_data() -> dict:
+    with SessionLocal() as db:
+        categories = db.query(TicketCategory).order_by(TicketCategory.id.asc()).all()
+        priorities = db.query(PriorityLevel).order_by(PriorityLevel.id.asc()).all()
+
+        return {
+            "categories": [
+                {"id": category.id, "name": category.name}
+                for category in categories
+            ],
+            "priorities": [
+                {"id": priority.id, "name": priority.label}
+                for priority in priorities
+            ],
+        }
+
+
 def find_vehicle_id(text: str, db: Optional[Session] = None) -> Optional[int]:
     normalized = text.strip().lower()
     if not normalized:
@@ -184,6 +201,7 @@ def create_ticket_for_telegram(
     telegram_chat_id: str,
     vehicle_id: Optional[int] = None,
     ticket_category_id: Optional[int] = None,
+    priority_level_id: Optional[int] = None,
 ) -> dict:
     if not title or not description:
         raise ValueError("Title and description are required to create a ticket")
@@ -201,7 +219,7 @@ def create_ticket_for_telegram(
             vehicle_id=vehicle_id,
             driver_id=driver.id,
             ticket_category_id=ticket_category_id,
-            priority_level_id=get_default_priority_id(db),
+            priority_level_id=priority_level_id or get_default_priority_id(db),
             status_id=get_default_status_id(db),
             original_message_lang_id=get_language_id(db, original_message),
             original_message=original_message,
