@@ -24,8 +24,13 @@ def build_main_menu(ai_mode: bool = False) -> ReplyKeyboardMarkup:
     kb = [
         [KeyboardButton(text="🎫 Create New Ticket")],
         [KeyboardButton(text="📋 Check Ticket Status")],
-        [KeyboardButton(text="💎 Toggle Premium Mode")],
     ]
+    # Dynamic button text based on current mode
+    if ai_mode:
+        kb.append([KeyboardButton(text="🎫 Switch to Usual Mode")])
+    else:
+        kb.append([KeyboardButton(text="🤖 Switch to AI Mode")])
+    
     return ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
 
 
@@ -44,7 +49,12 @@ class TicketForm(StatesGroup):
     waiting_for_vehicle = State()
     waiting_for_category = State()
     waiting_for_ai_description = State()
+    waiting_for_ai_preview_confirmation = State()
+    waiting_for_ai_edit_category = State()
+    waiting_for_ai_edit_title = State()
+    waiting_for_ai_edit_description = State()
     waiting_for_media = State()
+    waiting_for_ai_media = State()
     viewing_tickets = State()
 
 
@@ -194,25 +204,88 @@ async def process_ai_description(message: Message, state: FSMContext):
         await clear_state_preserving_ai_mode(state)
         return
 
+    # Store AI extraction in state temporarily (don't save to DB yet)
+    await state.update_data(
+        ai_extracted_title=title,
+        ai_extracted_category_id=ticket_category_id,
+        ai_extracted_priority_id=priority_level_id,
+        ai_extracted_description=issue_text,
+    )
+
+    # Get category name for display
+    category_name = "Unknown"
+    for cat in lookup_data.get("categories", []):
+        if cat.get("id") == ticket_category_id:
+            category_name = cat.get("name", "Unknown")
+            break
+
+    # Get priority name for display
+    priority_name = "Unknown"
+    for pri in lookup_data.get("priorities", []):
+        if pri.get("id") == priority_level_id:
+            priority_name = pri.get("name", "Unknown")
+            break
+
+    # Show preview of AI extraction
+    preview_text = (
+        "🤖 <b>AI Preview</b>\n\n"
+        f"<b>Title:</b> {title}\n"
+        f"<b>Category:</b> {category_name}\n"
+        f"<b>Priority:</b> {priority_name}\n\n"
+        "Does this look correct?"
+    )
+    
+    kb = [
+        [KeyboardButton(text="✅ Confirm & Send")],
+        [KeyboardButton(text="✏️ Edit Info")],
+        [KeyboardButton(text="❌ Cancel")],
+    ]
+    keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+    
+    await state.set_state(TicketForm.waiting_for_ai_preview_confirmation)
+    await message.answer(preview_text, reply_markup=keyboard, parse_mode="HTML")
+
+@router.message(TicketForm.waiting_for_ai_preview_confirmation, F.text == "✅ Confirm & Send")
+async def confirm_ai_ticket(message: Message, state: FSMContext):
+    """User confirmed the AI extraction - proceed to media upload"""
+    data = await state.get_data()
+    
+    title = data.get("ai_extracted_title")
+    description = data.get("ai_extracted_description")
+    vehicle_id = data.get("vehicle_id")
+    category_id = data.get("ai_extracted_category_id")
+    priority_id = data.get("ai_extracted_priority_id")
+    
+    if not all([title, description, vehicle_id, category_id, priority_id]):
+        await message.answer("Missing required information. Please start over.")
+        await clear_state_preserving_ai_mode(state)
+        return
+    
     try:
+        # Save ticket to database
         result = await asyncio.to_thread(
             create_ticket_for_telegram,
             title,
-            issue_text,
+            description,
             str(message.chat.id),
             vehicle_id=vehicle_id,
-            ticket_category_id=int(ticket_category_id),
-            priority_level_id=int(priority_level_id),
+            ticket_category_id=int(category_id),
+            priority_level_id=int(priority_id),
         )
         ticket_id = result.get("ticket_id")
+        
+        # Store ticket_id for media attachment later
+        await state.update_data(ticket_id=ticket_id)
+        
+        # Move to media upload state
+        await state.set_state(TicketForm.waiting_for_ai_media)
+        
+        kb = [[KeyboardButton(text="⏭️ Skip Media")]]
+        keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+        
         await message.answer(
-            f"Ticket submitted successfully! 🚛\nTicket ID: {ticket_id}",
-            reply_markup=ReplyKeyboardRemove(),
-        )
-
-        keyboard = build_main_menu(True)
-        await message.answer(
-            "What would you like to do next?",
+            f"✅ Ticket confirmed! (ID: {ticket_id})\n\n"
+            "Attach any photos/videos or click 'Skip Media' to finish.",
             reply_markup=keyboard,
         )
     except Exception as exc:
@@ -221,13 +294,181 @@ async def process_ai_description(message: Message, state: FSMContext):
             "Sorry, I couldn't save your ticket right now. Please try again later.",
             reply_markup=ReplyKeyboardRemove(),
         )
-    finally:
         await clear_state_preserving_ai_mode(state)
 
 
-# Capture Media (Photo/Video)
+@router.message(TicketForm.waiting_for_ai_preview_confirmation, F.text == "✏️ Edit Info")
+async def edit_ai_ticket(message: Message, state: FSMContext):
+    """User wants to edit the AI extraction - switch to manual flow"""
+    data = await state.get_data()
+    
+    # Restore the extracted data into the manual flow fields
+    title = data.get("ai_extracted_title")
+    category_id = data.get("ai_extracted_category_id")
+    description = data.get("ai_extracted_description")
+    
+    # Set to edit category first
+    await state.set_state(TicketForm.waiting_for_ai_edit_category)
+    
+    # Get category buttons
+    category_buttons = await asyncio.to_thread(get_category_buttons)
+    keyboard = ReplyKeyboardMarkup(keyboard=category_buttons, resize_keyboard=True)
+    
+    await message.answer(
+        f"Current category selected. Choose a different one or keep it:",
+        reply_markup=keyboard,
+    )
+
+
+@router.message(TicketForm.waiting_for_ai_edit_category)
+async def edit_ai_category(message: Message, state: FSMContext):
+    """Handle category edit in AI flow"""
+    category_text = message.text.strip()
+    category_id = await asyncio.to_thread(find_category_id, category_text)
+
+    if not category_id:
+        category_buttons = await asyncio.to_thread(get_category_buttons)
+        keyboard = ReplyKeyboardMarkup(keyboard=category_buttons, resize_keyboard=True)
+        await message.answer(
+            "I couldn't match that category. Please select from the options:",
+            reply_markup=keyboard,
+        )
+        return
+
+    await state.update_data(ai_extracted_category_id=category_id)
+    await state.set_state(TicketForm.waiting_for_ai_edit_title)
+    await message.answer(
+        "Now edit the title (or press 'Done' to keep the AI-generated one):",
+        reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Done with title")]], resize_keyboard=True),
+    )
+
+
+@router.message(TicketForm.waiting_for_ai_edit_title)
+async def edit_ai_title(message: Message, state: FSMContext):
+    """Handle title edit in AI flow"""
+    if message.text != "Done with title":
+        await state.update_data(ai_extracted_title=message.text.strip())
+    
+    await state.set_state(TicketForm.waiting_for_ai_edit_description)
+    await message.answer(
+        "Now edit the description (or press 'Done' to keep the original):",
+        reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Done with description")]], resize_keyboard=True),
+    )
+
+
+@router.message(TicketForm.waiting_for_ai_edit_description)
+async def edit_ai_description(message: Message, state: FSMContext):
+    """Handle description edit in AI flow"""
+    if message.text != "Done with description":
+        await state.update_data(ai_extracted_description=message.text.strip())
+    
+    # Now show the preview again with edited data
+    data = await state.get_data()
+    
+    title = data.get("ai_extracted_title")
+    category_id = data.get("ai_extracted_category_id")
+    description = data.get("ai_extracted_description")
+    priority_id = data.get("ai_extracted_priority_id")
+    
+    lookup_data = await asyncio.to_thread(get_ai_lookup_data)
+    
+    # Get category name for display
+    category_name = "Unknown"
+    for cat in lookup_data.get("categories", []):
+        if cat.get("id") == category_id:
+            category_name = cat.get("name", "Unknown")
+            break
+
+    # Get priority name for display
+    priority_name = "Unknown"
+    for pri in lookup_data.get("priorities", []):
+        if pri.get("id") == priority_id:
+            priority_name = pri.get("name", "Unknown")
+            break
+    
+    # Show updated preview
+    preview_text = (
+        "🤖 <b>AI Preview (Edited)</b>\n\n"
+        f"<b>Title:</b> {title}\n"
+        f"<b>Category:</b> {category_name}\n"
+        f"<b>Priority:</b> {priority_name}\n\n"
+        "Ready to send?"
+    )
+    
+    kb = [
+        [KeyboardButton(text="✅ Confirm & Send")],
+        [KeyboardButton(text="✏️ Edit Info")],
+        [KeyboardButton(text="❌ Cancel")],
+    ]
+    keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+    
+    await state.set_state(TicketForm.waiting_for_ai_preview_confirmation)
+    await message.answer(preview_text, reply_markup=keyboard, parse_mode="HTML")
+
+
+@router.message(TicketForm.waiting_for_ai_preview_confirmation, F.text == "❌ Cancel")
+async def cancel_ai_ticket(message: Message, state: FSMContext):
+    """User cancelled the ticket creation"""
+    await message.answer(
+        "❌ Ticket creation cancelled.",
+        reply_markup=ReplyKeyboardRemove(),
+    )
+    
+    data = await state.get_data()
+    ai_mode = data.get("ai_mode", False)
+    
+    keyboard = build_main_menu(ai_mode)
+    await message.answer(
+        "What would you like to do next?",
+        reply_markup=keyboard,
+    )
+    await clear_state_preserving_ai_mode(state)
+
+
+# Capture Media for AI Flow (Photo/Video)
+@router.message(TicketForm.waiting_for_ai_media, F.photo | F.video)
+async def handle_ai_media(message: Message, state: FSMContext):
+    """Handle media upload in AI flow"""
+    data = await state.get_data()
+    media_list = data.get("media_ids", [])
+
+    file_id = message.photo[-1].file_id if message.photo else message.video.file_id
+    media_list.append(file_id)
+
+    await state.update_data(media_ids=media_list)
+    await message.answer(
+        f"Attached {len(media_list)} file(s). Send more or click 'Skip Media'."
+    )
+
+
+@router.message(TicketForm.waiting_for_ai_media, F.text == "⏭️ Skip Media")
+async def finalize_ai_ticket(message: Message, state: FSMContext):
+    """Finalize AI ticket and return to main menu"""
+    user_data = await state.get_data()
+    ticket_id = user_data.get("ticket_id")
+    
+    await message.answer(
+        f"🚛 Ticket submitted successfully! (ID: {ticket_id})",
+        reply_markup=ReplyKeyboardRemove(),
+    )
+    
+    ai_mode = user_data.get("ai_mode", False)
+    keyboard = build_main_menu(ai_mode)
+    await message.answer(
+        "What would you like to do next?",
+        reply_markup=keyboard,
+    )
+    await clear_state_preserving_ai_mode(state)
+
+
+
+
+
+
+# Capture Media for Regular Flow (Photo/Video)
 @router.message(TicketForm.waiting_for_media, F.photo | F.video)
 async def handle_media(message: Message, state: FSMContext):
+    """Handle media upload in regular flow"""
     data = await state.get_data()
     media_list = data.get("media_ids", [])
 
@@ -388,7 +629,7 @@ def format_ticket_details(ticket: dict) -> str:
 
 
 @router.message(Command("premium"), StateFilter("*"))
-@router.message(F.text == "💎 Toggle Premium Mode", StateFilter("*"))
+@router.message(F.text.in_(["🤖 Switch to AI Mode", "🎫 Switch to Usual Mode"]), StateFilter("*"))
 async def toggle_ai_mode(message: Message, state: FSMContext):
     data = await state.get_data()
     current_mode = data.get("ai_mode", False)
@@ -398,14 +639,17 @@ async def toggle_ai_mode(message: Message, state: FSMContext):
 
     mode_text = "ENABLED (AI Flow)" if new_mode else "DISABLED (Manual Flow)"
     await message.answer(f"🚀 AI Premium Mode {mode_text}")
+    
+    # Refresh keyboard immediately with new mode
+    keyboard = build_main_menu(new_mode)
     await message.answer(
         "Use '🎫 Create New Ticket' to start a new issue with the selected mode.",
-        reply_markup=build_main_menu(new_mode),
+        reply_markup=keyboard,
     )
 
 
 # AI Chat Handler (Only triggers if NOT in a ticket-creation state)
-@router.message(StateFilter(None), F.text, ~F.text.in_(["🎫 Create New Ticket", "📋 Check Ticket Status", "💎 Toggle Premium Mode"]))
+@router.message(StateFilter(None), F.text, ~F.text.in_(["🎫 Create New Ticket", "📋 Check Ticket Status", "🤖 Switch to AI Mode", "🎫 Switch to Usual Mode"]))
 async def handle_chat(message: Message, state: FSMContext):
     if message.text.startswith("/"):
         return
