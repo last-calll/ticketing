@@ -463,7 +463,7 @@ function App() {
                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '10px' }}>
                   {t.attachments.map((a) => {
                     // Use the secure FastAPI proxy endpoint
-                    const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+                    const apiUrl = import.meta.env.VITE_API_URL || `${window.location.protocol}//${window.location.hostname}:8000`;
                     const s3Url = `${apiUrl}/tickets/attachments/${a.id}/download`;
 
                     const isImage = a.file_type && a.file_type.startsWith('image/');
