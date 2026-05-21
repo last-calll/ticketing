@@ -206,6 +206,7 @@ async def process_ai_description(message: Message, state: FSMContext):
     ai_service = AIService()
     try:
         print(f"[AI] Analyzing description with model={ai_service.model}")
+        await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
         extraction = await ai_service.analyze_description(issue_text, lookup_data)
         print(f"[AI] Extraction result: {extraction}")
     except Exception as exc:
@@ -261,7 +262,7 @@ async def process_ai_description(message: Message, state: FSMContext):
     )
     
     kb = [
-        [KeyboardButton(text="✅ Confirm & Send")],
+        [KeyboardButton(text="✅ Confirm")],
         [KeyboardButton(text="✏️ Edit Info")],
         [KeyboardButton(text="❌ Cancel")],
     ]
@@ -270,7 +271,7 @@ async def process_ai_description(message: Message, state: FSMContext):
     await state.set_state(TicketForm.waiting_for_ai_preview_confirmation)
     await message.answer(preview_text, reply_markup=keyboard, parse_mode="HTML")
 
-@router.message(TicketForm.waiting_for_ai_preview_confirmation, F.text == "✅ Confirm & Send")
+@router.message(TicketForm.waiting_for_ai_preview_confirmation, F.text == "✅ Confirm")
 async def confirm_ai_ticket(message: Message, state: FSMContext):
     """User confirmed the AI extraction - proceed to media upload"""
     data = await state.get_data()
@@ -398,7 +399,7 @@ async def edit_ai_description(message: Message, state: FSMContext):
     )
     
     kb = [
-        [KeyboardButton(text="✅ Confirm & Send")],
+        [KeyboardButton(text="✅ Confirm")],
         [KeyboardButton(text="✏️ Edit Info")],
         [KeyboardButton(text="❌ Cancel")],
     ]
