@@ -13,6 +13,7 @@ from src.models import (
     Language,
     HistoryEventType,
 )
+from src.models.attachment import Attachment
 from src.schemas.ticket import TicketCreate
 
 DEFAULT_CATEGORY_NAME = "Other"
@@ -130,6 +131,23 @@ def get_category_buttons() -> list:
         return buttons
 
 
+def get_ai_lookup_data() -> dict:
+    with SessionLocal() as db:
+        categories = db.query(TicketCategory).order_by(TicketCategory.id.asc()).all()
+        priorities = db.query(PriorityLevel).order_by(PriorityLevel.id.asc()).all()
+
+        return {
+            "categories": [
+                {"id": category.id, "name": category.name}
+                for category in categories
+            ],
+            "priorities": [
+                {"id": priority.id, "name": priority.label}
+                for priority in priorities
+            ],
+        }
+
+
 def find_vehicle_id(text: str, db: Optional[Session] = None) -> Optional[int]:
     normalized = text.strip().lower()
     if not normalized:
@@ -184,6 +202,7 @@ def create_ticket_for_telegram(
     telegram_chat_id: str,
     vehicle_id: Optional[int] = None,
     ticket_category_id: Optional[int] = None,
+    priority_level_id: Optional[int] = None,
 ) -> dict:
     if not title or not description:
         raise ValueError("Title and description are required to create a ticket")
@@ -201,7 +220,7 @@ def create_ticket_for_telegram(
             vehicle_id=vehicle_id,
             driver_id=driver.id,
             ticket_category_id=ticket_category_id,
-            priority_level_id=get_default_priority_id(db),
+            priority_level_id=priority_level_id or get_default_priority_id(db),
             status_id=get_default_status_id(db),
             original_message_lang_id=get_language_id(db, original_message),
             original_message=original_message,
@@ -228,8 +247,40 @@ def create_ticket_for_telegram(
         )
         db.add(history)
         db.commit()
+        
+        # Capture the ID before session closes
+        driver_id_val = driver.id
 
-    return {"ticket_id": ticket_id}
+    return {"ticket_id": ticket_id, "driver_id": driver_id_val}
+
+
+def add_ticket_attachments(ticket_id: int, driver_id: int, attachments: list[dict]):
+    if not attachments:
+        return
+    with SessionLocal() as db:
+        for att in attachments:
+            new_att = Attachment(
+                ticket_id=ticket_id,
+                uploaded_by_driver_id=driver_id,
+                s3_object_key=att["s3_object_key"],
+                file_name=att["file_name"],
+                file_type=att["file_type"]
+            )
+            db.add(new_att)
+        
+        # Add history event
+        event_type_id = get_history_event_type_id(db) # Use generic ticket created type or similar for now
+        history = TicketHistory(
+            ticket_id=ticket_id,
+            staff_id=None,
+            event_type_id=event_type_id,
+            event_payload={
+                "event": "attachments_added",
+                "count": len(attachments)
+            }
+        )
+        db.add(history)
+        db.commit()
 
 
 def get_user_tickets(telegram_chat_id: str) -> list:

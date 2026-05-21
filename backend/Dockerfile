@@ -39,4 +39,4 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 # 8. Run with hot-reloading enabled for development
 # Using --proxy-headers if you ever put this behind Nginx/Traefik
-CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+CMD ["uv", "run", "uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
