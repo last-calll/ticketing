@@ -15,7 +15,8 @@ dependencies = [
     "aiogram>=3.27.0",
     "pgvector>=0.4.2",
     "mistralai>=2.4.5",
-    "boto3>=1.43.6",
+    "aioboto3>=15.5.0",
+    "python-multipart>=0.0.29",
 ]
 
 [dependency-groups]

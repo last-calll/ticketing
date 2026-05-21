@@ -98,7 +98,7 @@ services:
       # Anonymous volume so local node_modules don't overwrite the container's
       - /app/node_modules
     environment:
-      - VITE_API_URL=http://localhost:8000
+      - VITE_API_URL=${VITE_API_URL:-}
     stdin_open: true # Keeps the interactive shell open
     tty: true        # Enables TTY for better logging
     networks:
@@ -118,25 +118,6 @@ services:
     networks:
       - app-network
 
-  s3-checker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      target: dev
-    environment:
-      - AWS_S3_ENDPOINT_URL=${AWS_S3_ENDPOINT_URL}
-      - AWS_S3_BUCKET=${AWS_S3_BUCKET}
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - AWS_REGION=${AWS_REGION}
-    volumes:
-      - ./backend:/app
-      - /app/.venv
-    networks:
-      - app-network
-    depends_on:
-      - s3
-    command: ["uv", "run", "python", "src/check_s3.py"]
 
 networks:
   app-network:

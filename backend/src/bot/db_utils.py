@@ -13,6 +13,7 @@ from src.models import (
     Language,
     HistoryEventType,
 )
+from src.models.attachment import Attachment
 from src.schemas.ticket import TicketCreate
 
 DEFAULT_CATEGORY_NAME = "Other"
@@ -246,8 +247,40 @@ def create_ticket_for_telegram(
         )
         db.add(history)
         db.commit()
+        
+        # Capture the ID before session closes
+        driver_id_val = driver.id
 
-    return {"ticket_id": ticket_id}
+    return {"ticket_id": ticket_id, "driver_id": driver_id_val}
+
+
+def add_ticket_attachments(ticket_id: int, driver_id: int, attachments: list[dict]):
+    if not attachments:
+        return
+    with SessionLocal() as db:
+        for att in attachments:
+            new_att = Attachment(
+                ticket_id=ticket_id,
+                uploaded_by_driver_id=driver_id,
+                s3_object_key=att["s3_object_key"],
+                file_name=att["file_name"],
+                file_type=att["file_type"]
+            )
+            db.add(new_att)
+        
+        # Add history event
+        event_type_id = get_history_event_type_id(db) # Use generic ticket created type or similar for now
+        history = TicketHistory(
+            ticket_id=ticket_id,
+            staff_id=None,
+            event_type_id=event_type_id,
+            event_payload={
+                "event": "attachments_added",
+                "count": len(attachments)
+            }
+        )
+        db.add(history)
+        db.commit()
 
 
 def get_user_tickets(telegram_chat_id: str) -> list:
