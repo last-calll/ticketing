@@ -1,6 +1,7 @@
 services:
   db:
     image: pgvector/pgvector:pg16
+    profiles: ["db"]
     restart: always
     environment:
       - POSTGRES_USER=${POSTGRES_USER}
@@ -74,6 +75,7 @@ services:
 
   pgadmin:
     image: dpage/pgadmin4
+    profiles: ["db"]
     environment:
       PGADMIN_DEFAULT_EMAIL: admin@admin.com
       PGADMIN_DEFAULT_PASSWORD: admin
@@ -106,6 +108,7 @@ services:
   
   s3:
     image: rustfs/rustfs:1.0.0-beta.1
+    profiles: ["storage"]
     ports:
       - "${S3_API_PORT:-9000}:9000"
       - "${S3_CONSOLE_PORT:-9001}:9001"
