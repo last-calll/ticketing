@@ -1,5 +1,5 @@
 import uvicorn
-from fastapi import FastAPI, Depends, HTTPException, status, Query, Response, Body
+from fastapi import FastAPI, Depends, HTTPException, status, Query, Response, Body, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import func, text, or_, and_
@@ -19,6 +19,7 @@ from src.models import (
     Staff,
     Vehicle,
     Comment,
+    Attachment,
 )
 from src.models.lookups import Language, ResolutionType, HistoryEventType
 from src.models.user import StaffPII, DriverPII
@@ -38,7 +39,9 @@ from src.schemas import (
     DriverNested,
     StaffRead,
 )
+from src.s3_utils import upload_file_to_s3, get_s3_client, AWS_S3_BUCKET
 from dotenv import load_dotenv
+from fastapi.responses import StreamingResponse
 
 load_dotenv()
 
@@ -92,6 +95,7 @@ TICKET_LOAD_OPTIONS = (
     joinedload(Ticket.resolution_type),
     joinedload(Ticket.original_message_lang),
     selectinload(Ticket.comments),
+    selectinload(Ticket.attachments),
 )
 
 
@@ -144,7 +148,8 @@ def _prepare_ticket_response(ticket: Ticket) -> dict:
 
     # Parse title/description logic for display if needed
     if not data.get("title") and ticket.original_message:
-        data["title"] = ticket.original_message.split("\n")[0][:50]
+        raw_title_line = ticket.original_message.split("\n")[0]
+        data["title"] = raw_title_line.replace("Title: ", "", 1).strip()
 
     if hasattr(ticket, "comments"):
         data["comments"] = [
@@ -158,6 +163,20 @@ def _prepare_ticket_response(ticket: Ticket) -> dict:
             }
             for c in ticket.comments
             if c.is_active
+        ]
+
+    if hasattr(ticket, "attachments"):
+        data["attachments"] = [
+            {
+                "id": a.id,
+                "ticket_id": a.ticket_id,
+                "s3_object_key": a.s3_object_key,
+                "file_name": a.file_name,
+                "file_type": a.file_type or "application/octet-stream",
+                "created_at": a.created_at,
+            }
+            for a in ticket.attachments
+            if a.is_active
         ]
 
     return TicketSchema(**data).model_dump()
@@ -644,6 +663,72 @@ def delete_ticket_comment(
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
+
+@app.post("/tickets/{ticket_id}/attachments")
+async def upload_ticket_attachment(
+    ticket_id: int,
+    file: UploadFile = File(...),
+    staff_id: int = Query(...),
+    db: Session = Depends(get_db)
+):
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id, Ticket.is_active.is_(True)).first()
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+
+    staff = db.query(Staff).filter(Staff.id == staff_id, Staff.is_active.is_(True)).first()
+    if not staff:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid staff_id provided.")
+
+    file_bytes = await file.read()
+    content_type = file.content_type or "application/octet-stream"
+    original_name = file.filename or "uploaded_file"
+
+    s3_key = await upload_file_to_s3(file_bytes, original_name, content_type)
+
+    attachment = Attachment(
+        ticket_id=ticket_id,
+        uploaded_by_staff_id=staff_id,
+        s3_object_key=s3_key,
+        file_name=original_name,
+        file_type=content_type
+    )
+    db.add(attachment)
+
+    history = TicketHistory(
+        ticket_id=ticket_id,
+        staff_id=staff_id,
+        event_type_id=get_event_type_id(db, "STATUS_CHANGED"), # Using a generic valid type for now
+        event_payload={"action": "ATTACHMENT_ADDED", "file_name": original_name}
+    )
+    db.add(history)
+    db.commit()
+    db.refresh(attachment)
+
+    return {"message": "Attachment uploaded successfully", "s3_object_key": s3_key, "attachment_id": attachment.id}
+
+@app.get("/tickets/attachments/{attachment_id}/download")
+async def download_ticket_attachment(attachment_id: int, db: Session = Depends(get_db)):
+    attachment = db.query(Attachment).filter(Attachment.id == attachment_id, Attachment.is_active.is_(True)).first()
+    if not attachment:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+
+    async def stream_generator():
+        async with get_s3_client() as client:
+            try:
+                response = await client.get_object(Bucket=AWS_S3_BUCKET, Key=attachment.s3_object_key)
+                body = response["Body"]
+                while True:
+                    chunk = await body.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+            except Exception as e:
+                print(f"Error streaming from S3: {e}")
+
+    return StreamingResponse(
+        stream_generator(),
+        media_type=attachment.file_type or "application/octet-stream"
+    )
 
 # --- 2. DRIVERS ---
 @app.post("/drivers", status_code=status.HTTP_201_CREATED)

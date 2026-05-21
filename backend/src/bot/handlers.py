@@ -15,9 +15,34 @@ from src.bot.db_utils import (
     get_user_tickets,
     get_ticket_details,
     get_ai_lookup_data,
+    add_ticket_attachments,
 )
+import io
+from src.s3_utils import upload_file_to_s3
 
 router = Router()
+
+async def _process_ticket_media(bot, ticket_id: int, driver_id: int, media_ids: list):
+    if not media_ids:
+        return
+    attachments = []
+    for file_id in media_ids:
+        file = await bot.get_file(file_id)
+        file_io = io.BytesIO()
+        await bot.download_file(file.file_path, file_io)
+        file_bytes = file_io.getvalue()
+        
+        content_type = "image/jpeg" if file.file_path.endswith((".jpg", ".jpeg")) else "video/mp4" if file.file_path.endswith(".mp4") else "application/octet-stream"
+        original_name = file.file_path.split("/")[-1] if file.file_path else "telegram_upload"
+        
+        s3_key = await upload_file_to_s3(file_bytes, original_name, content_type)
+        attachments.append({
+            "s3_object_key": s3_key,
+            "file_name": original_name,
+            "file_type": content_type
+        })
+    
+    await asyncio.to_thread(add_ticket_attachments, ticket_id, driver_id, attachments)
 
 
 def build_main_menu(ai_mode: bool = False) -> ReplyKeyboardMarkup:
@@ -261,40 +286,17 @@ async def confirm_ai_ticket(message: Message, state: FSMContext):
         await clear_state_preserving_ai_mode(state)
         return
     
-    try:
-        # Save ticket to database
-        result = await asyncio.to_thread(
-            create_ticket_for_telegram,
-            title,
-            description,
-            str(message.chat.id),
-            vehicle_id=vehicle_id,
-            ticket_category_id=int(category_id),
-            priority_level_id=int(priority_id),
-        )
-        ticket_id = result.get("ticket_id")
-        
-        # Store ticket_id for media attachment later
-        await state.update_data(ticket_id=ticket_id)
-        
-        # Move to media upload state
-        await state.set_state(TicketForm.waiting_for_ai_media)
-        
-        kb = [[KeyboardButton(text="⏭️ Skip Media")]]
-        keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
-        
-        await message.answer(
-            f"✅ Ticket confirmed! (ID: {ticket_id})\n\n"
-            "Attach any photos/videos or click 'Skip Media' to finish.",
-            reply_markup=keyboard,
-        )
-    except Exception as exc:
-        print(f"Ticket creation failed: {exc}")
-        await message.answer(
-            "Sorry, I couldn't save your ticket right now. Please try again later.",
-            reply_markup=ReplyKeyboardRemove(),
-        )
-        await clear_state_preserving_ai_mode(state)
+    # Move to media upload state
+    await state.set_state(TicketForm.waiting_for_ai_media)
+    
+    kb = [[KeyboardButton(text="⏭️ Skip Media")]]
+    keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+    
+    await message.answer(
+        "✅ Extraction confirmed!\n\n"
+        "Attach any photos/videos or click 'Skip Media' to finish.",
+        reply_markup=keyboard,
+    )
 
 
 @router.message(TicketForm.waiting_for_ai_preview_confirmation, F.text == "✏️ Edit Info")
@@ -436,29 +438,63 @@ async def handle_ai_media(message: Message, state: FSMContext):
     media_list.append(file_id)
 
     await state.update_data(media_ids=media_list)
+    
+    kb = [[KeyboardButton(text="✅ Finish Media")]]
+    keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
     await message.answer(
-        f"Attached {len(media_list)} file(s). Send more or click 'Skip Media'."
+        f"Attached {len(media_list)} file(s). Send more or click 'Finish Media'.",
+        reply_markup=keyboard
     )
 
 
-@router.message(TicketForm.waiting_for_ai_media, F.text == "⏭️ Skip Media")
+@router.message(TicketForm.waiting_for_ai_media, F.text.in_(["⏭️ Skip Media", "✅ Finish Media"]))
 async def finalize_ai_ticket(message: Message, state: FSMContext):
     """Finalize AI ticket and return to main menu"""
     user_data = await state.get_data()
-    ticket_id = user_data.get("ticket_id")
     
-    await message.answer(
-        f"🚛 Ticket submitted successfully! (ID: {ticket_id})",
-        reply_markup=ReplyKeyboardRemove(),
-    )
+    title = user_data.get("ai_extracted_title")
+    description = user_data.get("ai_extracted_description")
+    vehicle_id = user_data.get("vehicle_id")
+    category_id = user_data.get("ai_extracted_category_id")
+    priority_id = user_data.get("ai_extracted_priority_id")
     
-    ai_mode = user_data.get("ai_mode", False)
-    keyboard = build_main_menu(ai_mode)
-    await message.answer(
-        "What would you like to do next?",
-        reply_markup=keyboard,
-    )
-    await clear_state_preserving_ai_mode(state)
+    try:
+        # Save ticket to database
+        result = await asyncio.to_thread(
+            create_ticket_for_telegram,
+            title,
+            description,
+            str(message.chat.id),
+            vehicle_id=vehicle_id,
+            ticket_category_id=int(category_id),
+            priority_level_id=int(priority_id),
+        )
+        ticket_id = result.get("ticket_id")
+        driver_id = result.get("driver_id")
+        media_ids = user_data.get("media_ids", [])
+        
+        if media_ids:
+            await message.answer("Uploading your media, please wait...")
+            await _process_ticket_media(message.bot, ticket_id, driver_id, media_ids)
+
+        await message.answer(
+            f"🚛 Ticket submitted successfully! (ID: {ticket_id})",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+    except Exception as exc:
+        print(f"Ticket creation failed: {exc}")
+        await message.answer(
+            "Sorry, I couldn't save your ticket right now. Please try again later.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+    finally:
+        ai_mode = user_data.get("ai_mode", False)
+        keyboard = build_main_menu(ai_mode)
+        await message.answer(
+            "What would you like to do next?",
+            reply_markup=keyboard,
+        )
+        await clear_state_preserving_ai_mode(state)
 
 
 
@@ -476,12 +512,16 @@ async def handle_media(message: Message, state: FSMContext):
     media_list.append(file_id)
 
     await state.update_data(media_ids=media_list)
+    
+    kb = [[KeyboardButton(text="✅ Finish Media")]]
+    keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
     await message.answer(
-        f"Attached {len(media_list)} file(s). Send more or click 'Done'."
+        f"Attached {len(media_list)} file(s). Send more or click 'Finish Media'.",
+        reply_markup=keyboard
     )
 
 
-@router.message(TicketForm.waiting_for_media, F.text == "✅ Done (No Media)")
+@router.message(TicketForm.waiting_for_media, F.text.in_(["✅ Done (No Media)", "✅ Finish Media"]))
 async def finalize_ticket(message: Message, state: FSMContext):
     user_data = await state.get_data()
     title = user_data.get("title")
@@ -507,6 +547,13 @@ async def finalize_ticket(message: Message, state: FSMContext):
             ticket_category_id=ticket_category_id,
         )
         ticket_id = result.get("ticket_id")
+        driver_id = result.get("driver_id")
+        media_ids = user_data.get("media_ids", [])
+        
+        if media_ids:
+            await message.answer("Uploading your media, please wait...")
+            await _process_ticket_media(message.bot, ticket_id, driver_id, media_ids)
+
         await message.answer(
             f"Ticket submitted successfully! 🚛\nTicket ID: {ticket_id}",
             reply_markup=ReplyKeyboardRemove(),

@@ -99,6 +99,8 @@ services:
       - /app/node_modules
     environment:
       - VITE_API_URL=http://localhost:8000
+      - VITE_S3_ENDPOINT=${AWS_S3_ENDPOINT_URL}
+      - VITE_S3_BUCKET=${AWS_S3_BUCKET}
     stdin_open: true # Keeps the interactive shell open
     tty: true        # Enables TTY for better logging
     networks:

@@ -460,13 +460,32 @@ function App() {
             <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
               <h5 style={{ margin: '0 0 8px 0', color: '#475569' }}>Attachments</h5>
               {t.attachments && t.attachments.length > 0 ? (
-                <ul style={{ margin: '0', paddingLeft: '20px' }}>
-                  {t.attachments.map((a) => (
-                    <li key={a.id}>
-                      <a href={a.s3_object_key} target="_blank" rel="noreferrer" style={{ color: '#2563eb' }}>{a.file_name}</a> <span style={{ color: '#64748b' }}>({a.file_type || 'Unknown Type'})</span>
-                    </li>
-                  ))}
-                </ul>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '10px' }}>
+                  {t.attachments.map((a) => {
+                    // Use the secure FastAPI proxy endpoint
+                    const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+                    const s3Url = `${apiUrl}/tickets/attachments/${a.id}/download`;
+
+                    const isImage = a.file_type && a.file_type.startsWith('image/');
+                    const isVideo = a.file_type && a.file_type.startsWith('video/');
+
+                    return (
+                      <div key={a.id} style={{ display: 'flex', flexDirection: 'column', gap: '5px', padding: '10px', border: '1px solid #e2e8f0', borderRadius: '6px', background: '#f8fafc', width: '200px' }}>
+                        {isImage ? (
+                          <a href={s3Url} target="_blank" rel="noreferrer">
+                            <img src={s3Url} alt={a.file_name} style={{ width: '100%', height: '120px', objectFit: 'cover', borderRadius: '4px' }} />
+                          </a>
+                        ) : isVideo ? (
+                          <video src={s3Url} controls style={{ width: '100%', height: '120px', borderRadius: '4px', backgroundColor: '#000' }} />
+                        ) : (
+                          <div style={{ width: '100%', height: '120px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#e2e8f0', borderRadius: '4px', color: '#475569' }}>
+                            📄 Document
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               ) : (
                 <div style={{ color: '#64748b' }}>None</div>
               )}
