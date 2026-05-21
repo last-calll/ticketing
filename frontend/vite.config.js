@@ -8,6 +8,7 @@ export default defineConfig({
     // 1. Listen on all network interfaces (0.0.0.0) 
     // This allows the Docker container to be reachable from your host browser
     host: true,
+    allowedHosts: true,
 
     // 2. Ensure Vite always uses this port
     port: 5173,
