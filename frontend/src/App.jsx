@@ -294,7 +294,7 @@ function App() {
   const handleReopenTicket = async (ticketId) => {
     try {
       await api.patch(`/tickets/${ticketId}/status`, {
-        status: 'IN_PROGRESS',
+        status: 'In progress',
         staff_id: 1
       });
       refreshTickets();
@@ -332,19 +332,24 @@ function App() {
     return true;
   });
 
-  const activeTickets = displayedTickets.filter(t => t.status?.name !== 'RESOLVED' && t.status?.name !== 'CLOSED');
-  const completedTickets = displayedTickets.filter(t => t.status?.name === 'RESOLVED' || t.status?.name === 'CLOSED');
+  const activeTickets = displayedTickets.filter(t => t.status?.name?.toUpperCase() !== 'RESOLVED' && t.status?.name?.toUpperCase() !== 'CLOSED');
+  const completedTickets = displayedTickets.filter(t => t.status?.name?.toUpperCase() === 'RESOLVED' || t.status?.name?.toUpperCase() === 'CLOSED');
 
   let myTickets = [];
   let generalTickets = [];
+  let myCompletedTickets = [];
+  let generalCompletedTickets = [];
 
   if (role === 'OPERATOR') {
     myTickets = activeTickets.filter(t => t.operator?.id === 1);
+    myCompletedTickets = completedTickets.filter(t => t.operator?.id === 1);
     // General tickets for an operator are only the unassigned ones
     generalTickets = activeTickets.filter(t => !t.operator);
+    generalCompletedTickets = completedTickets.filter(t => t.operator?.id !== 1);
   } else { // MANAGER
     // Manager sees all active tickets in the general pool
     generalTickets = activeTickets;
+    generalCompletedTickets = completedTickets;
   }
 
   // Separate urgent and regular tickets correctly without redeclaration
@@ -353,7 +358,8 @@ function App() {
 
   const renderTicketCard = (t) => {
     const priorityClass = (t.priority?.code === 'HIGH' || t.priority?.code === 'URGENT') ? 'high-priority' : 'low-priority';
-    const currentStatus = t.status?.name;
+    const currentStatusDisplay = t.status?.name || 'Unknown';
+    const currentStatus = currentStatusDisplay.toUpperCase();
     const shortTitle = t.title ? (t.title.length > 40 ? t.title.substring(0, 40) + '...' : t.title) : 'Untitled Problem';
 
     return (
@@ -361,7 +367,7 @@ function App() {
         <div className="ticket-header">
           <span className="ticket-title" title={t.title}>{shortTitle}</span>
           <div className="header-actions">
-            <span className="badge">{currentStatus}</span>
+            <span className="badge">{currentStatusDisplay}</span>
 
             {role !== 'MANAGER' && !t.operator && (
               <button onClick={() => handleClaimOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#8b5cf6', color: 'white', border: 'none' }}>Claim Operator</button>
@@ -379,7 +385,7 @@ function App() {
               <button onClick={() => openResolveModal(t)} className="btn-status" style={{ marginLeft: '5px', background: '#10b981', color: 'white', border: 'none' }}>Resolve</button>
             )}
             {currentStatus === 'RESOLVED' && (
-              <button onClick={() => handleReopenTicket(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#f5a623', color: 'white', border: 'none' }}>Revert Resolve</button>
+              <button onClick={() => handleReopenTicket(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#f5a623', color: 'white', border: 'none' }}>Unresolve</button>
             )}
 
             <button onClick={() => handleDelete(t.id)} className="btn-delete" style={{ marginLeft: '5px' }}>Delete</button>
@@ -684,10 +690,17 @@ function App() {
           <button onClick={() => { setPriorityFilter(''); setStatusFilter(''); setDateFrom(''); setDateTo(''); setSearchTerm(''); setUnassignedFilter(false); }}>Clear Filters</button>
         </div>
 
-        {role === 'OPERATOR' && myTickets.length > 0 && (
+        {role === 'OPERATOR' && (myTickets.length > 0 || myCompletedTickets.length > 0) && (
           <div className="my-activity-zone" style={{ marginBottom: '20px' }}>
             <h3 className="zone-label" style={{ color: '#8b5cf6' }}>🧑‍💻 My Activity</h3>
-            <div className="ticket-list">{myTickets.map(renderTicketCard)}</div>
+            {myTickets.length > 0 && <div className="ticket-list">{myTickets.map(renderTicketCard)}</div>}
+
+            {myCompletedTickets.length > 0 && (
+              <div style={{ marginTop: myTickets.length > 0 ? '20px' : '0' }}>
+                <h4 style={{ color: '#8b5cf6', marginBottom: '10px' }}>My Resolved Tasks</h4>
+                <div className="ticket-list" style={{ opacity: 0.7 }}>{myCompletedTickets.map(renderTicketCard)}</div>
+              </div>
+            )}
           </div>
         )}
 
@@ -703,10 +716,10 @@ function App() {
           <div className="ticket-list">{regularTickets.map(renderTicketCard)}</div>
         </div>
 
-        {completedTickets.length > 0 && (
+        {generalCompletedTickets.length > 0 && (
           <div className="completed-zone" style={{ opacity: 0.7, marginTop: '30px' }}>
             <h3 className="zone-label">✅ Solved / Closed Activity</h3>
-            <div className="ticket-list">{completedTickets.map(renderTicketCard)}</div>
+            <div className="ticket-list">{generalCompletedTickets.map(renderTicketCard)}</div>
           </div>
         )}
       </section>
