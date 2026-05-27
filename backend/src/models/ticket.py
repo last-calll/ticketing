@@ -31,7 +31,10 @@ class Ticket(Base):
 
     original_message = Column(Text, nullable=False)
     description_translated = Column(Text, nullable=True)
+    
+    # Kept intact: Houses all RAG SOP instructions 
     ai_suggestion = Column(Text, nullable=True)
+    
     resolution_notes = Column(Text, nullable=True)
 
     is_active = Column(Boolean, default=True)

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional, List, Dict
 from datetime import datetime
 from .category import Category as TicketCategory
@@ -63,6 +63,8 @@ class TicketCreate(BaseModel):
     status_id: int
     original_message_lang_id: int
     original_message: str
+    # Reverted back: holds the AI RAG instructions during automated system creation
+    ai_suggestion: Optional[str] = None  
 
 
 class TicketStatusUpdate(BaseModel):
@@ -76,7 +78,7 @@ class TicketUpdate(BaseModel):
     priority_level_id: Optional[int] = None
     resolution_type_id: Optional[int] = None
     description_translated: Optional[str] = None
-    ai_suggestion: Optional[str] = None
+    ai_suggestion: Optional[str] = None  # Receives manual supervisor tweaks smoothly
     resolution_notes: Optional[str] = None
 
 
