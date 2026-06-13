@@ -203,6 +203,7 @@ def create_ticket_for_telegram(
     vehicle_id: Optional[int] = None,
     ticket_category_id: Optional[int] = None,
     priority_level_id: Optional[int] = None,
+    ai_suggestion: Optional[str] = None,  # Reverted parameter name
 ) -> dict:
     if not title or not description:
         raise ValueError("Title and description are required to create a ticket")
@@ -216,6 +217,7 @@ def create_ticket_for_telegram(
         if ticket_category_id is None:
             ticket_category_id = get_default_category_id(db)
 
+        # TicketCreate Pydantic schema expects ai_suggestion now
         ticket_payload = TicketCreate(
             vehicle_id=vehicle_id,
             driver_id=driver.id,
@@ -224,9 +226,11 @@ def create_ticket_for_telegram(
             status_id=get_default_status_id(db),
             original_message_lang_id=get_language_id(db, original_message),
             original_message=original_message,
+            ai_suggestion=ai_suggestion,  # Passed seamlessly into schema validation
         )
 
         new_ticket = Ticket(**ticket_payload.model_dump())
+
         db.add(new_ticket)
         db.flush()
         ticket_id = new_ticket.id
@@ -243,12 +247,12 @@ def create_ticket_for_telegram(
                 "ticket_category_id": new_ticket.ticket_category_id,
                 "priority_level_id": new_ticket.priority_level_id,
                 "status_id": new_ticket.status_id,
+                "ai_suggestion": ai_suggestion,  # Logs unified key inside JSONB history tracking
             },
         )
         db.add(history)
         db.commit()
         
-        # Capture the ID before session closes
         driver_id_val = driver.id
 
     return {"ticket_id": ticket_id, "driver_id": driver_id_val}
@@ -268,8 +272,7 @@ def add_ticket_attachments(ticket_id: int, driver_id: int, attachments: list[dic
             )
             db.add(new_att)
         
-        # Add history event
-        event_type_id = get_history_event_type_id(db) # Use generic ticket created type or similar for now
+        event_type_id = get_history_event_type_id(db)
         history = TicketHistory(
             ticket_id=ticket_id,
             staff_id=None,
@@ -338,6 +341,6 @@ def get_ticket_details(ticket_id: int, telegram_chat_id: str) -> Optional[dict]:
             "category": ticket.ticket_category.name if ticket.ticket_category else "N/A",
             "vehicle": f"{ticket.vehicle.license_plate} ({ticket.vehicle.make_model})" if ticket.vehicle else "N/A",
             "created_at": ticket.created_at.strftime("%Y-%m-%d %H:%M") if ticket.created_at else "N/A",
-            "priority": ticket.priority_level.code if ticket.priority_level else "N/A"
+            "priority": ticket.priority_level.code if ticket.priority_level else "N/A",
+            "ai_suggestion": getattr(ticket, "ai_suggestion", None),  # Direct attribute lookup mapping
         }
-

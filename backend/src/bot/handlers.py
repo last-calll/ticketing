@@ -1,5 +1,5 @@
 import asyncio
-
+import io
 from aiogram import Router, F
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
@@ -17,7 +17,6 @@ from src.bot.db_utils import (
     get_ai_lookup_data,
     add_ticket_attachments,
 )
-import io
 from src.s3_utils import upload_file_to_s3
 
 router = Router()
@@ -183,6 +182,7 @@ async def process_category(message: Message, state: FSMContext):
     )
 
 
+# --- AI MODE ONLY EXTRACTION FLOW ---
 @router.message(TicketForm.waiting_for_ai_description)
 async def process_ai_description(message: Message, state: FSMContext):
     issue_text = message.text.strip()
@@ -205,7 +205,7 @@ async def process_ai_description(message: Message, state: FSMContext):
     lookup_data = await asyncio.to_thread(get_ai_lookup_data)
     ai_service = AIService()
     try:
-        print(f"[AI] Analyzing description with model={ai_service.model}")
+        print(f"[AI] Analyzing description with model={ai_service.classify_model}")
         await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
         extraction = await ai_service.analyze_description(issue_text, lookup_data)
         print(f"[AI] Extraction result: {extraction}")
@@ -222,6 +222,7 @@ async def process_ai_description(message: Message, state: FSMContext):
     ticket_category_id = extraction.get("ticket_category_id")
     priority_level_id = extraction.get("priority_level_id")
     title = extraction.get("title")
+    ai_suggestion = extraction.get("ai_suggestion", "")  # Reverted tracking to ai_suggestion
 
     if not ticket_category_id or not priority_level_id or not title:
         await message.answer(
@@ -230,12 +231,13 @@ async def process_ai_description(message: Message, state: FSMContext):
         await clear_state_preserving_ai_mode(state)
         return
 
-    # Store AI extraction in state temporarily (don't save to DB yet)
+    # Store AI extraction and the RAG advisory text in state explicitly
     await state.update_data(
         ai_extracted_title=title,
         ai_extracted_category_id=ticket_category_id,
         ai_extracted_priority_id=priority_level_id,
         ai_extracted_description=issue_text,
+        ai_suggestion=ai_suggestion
     )
 
     # Get category name for display
@@ -252,14 +254,18 @@ async def process_ai_description(message: Message, state: FSMContext):
             priority_name = pri.get("name", "Unknown")
             break
 
-    # Show preview of AI extraction
+    # Show preview of AI extraction, along with the RAG guidance plan
     preview_text = (
         "🤖 <b>AI Preview</b>\n\n"
         f"<b>Title:</b> {title}\n"
         f"<b>Category:</b> {category_name}\n"
         f"<b>Priority:</b> {priority_name}\n\n"
-        "Does this look correct?"
     )
+    
+    if ai_suggestion:
+        preview_text += f"📋 <b>Immediate SOP Instructions:</b>\n<i>{ai_suggestion}</i>\n\n"
+        
+    preview_text += "Does this look correct?"
     
     kb = [
         [KeyboardButton(text="✅ Confirm")],
@@ -270,6 +276,7 @@ async def process_ai_description(message: Message, state: FSMContext):
     
     await state.set_state(TicketForm.waiting_for_ai_preview_confirmation)
     await message.answer(preview_text, reply_markup=keyboard, parse_mode="HTML")
+
 
 @router.message(TicketForm.waiting_for_ai_preview_confirmation, F.text == "✅ Confirm")
 async def confirm_ai_ticket(message: Message, state: FSMContext):
@@ -302,23 +309,14 @@ async def confirm_ai_ticket(message: Message, state: FSMContext):
 
 @router.message(TicketForm.waiting_for_ai_preview_confirmation, F.text == "✏️ Edit Info")
 async def edit_ai_ticket(message: Message, state: FSMContext):
-    """User wants to edit the AI extraction - switch to manual flow"""
-    data = await state.get_data()
-    
-    # Restore the extracted data into the manual flow fields
-    title = data.get("ai_extracted_title")
-    category_id = data.get("ai_extracted_category_id")
-    description = data.get("ai_extracted_description")
-    
-    # Set to edit category first
+    """User wants to edit the AI extraction - switch to manual flow modification"""
     await state.set_state(TicketForm.waiting_for_ai_edit_category)
     
-    # Get category buttons
     category_buttons = await asyncio.to_thread(get_category_buttons)
     keyboard = ReplyKeyboardMarkup(keyboard=category_buttons, resize_keyboard=True)
     
     await message.answer(
-        f"Current category selected. Choose a different one or keep it:",
+        "Current category selected. Choose a different one or keep it:",
         reply_markup=keyboard,
     )
 
@@ -370,19 +368,17 @@ async def edit_ai_description(message: Message, state: FSMContext):
     
     title = data.get("ai_extracted_title")
     category_id = data.get("ai_extracted_category_id")
-    description = data.get("ai_extracted_description")
     priority_id = data.get("ai_extracted_priority_id")
+    ai_suggestion = data.get("ai_suggestion", "")
     
     lookup_data = await asyncio.to_thread(get_ai_lookup_data)
     
-    # Get category name for display
     category_name = "Unknown"
     for cat in lookup_data.get("categories", []):
         if cat.get("id") == category_id:
             category_name = cat.get("name", "Unknown")
             break
 
-    # Get priority name for display
     priority_name = "Unknown"
     for pri in lookup_data.get("priorities", []):
         if pri.get("id") == priority_id:
@@ -395,8 +391,11 @@ async def edit_ai_description(message: Message, state: FSMContext):
         f"<b>Title:</b> {title}\n"
         f"<b>Category:</b> {category_name}\n"
         f"<b>Priority:</b> {priority_name}\n\n"
-        "Ready to send?"
     )
+    if ai_suggestion:
+        preview_text += f"📋 <b>Immediate SOP Instructions:</b>\n<i>{ai_suggestion}</i>\n\n"
+        
+    preview_text += "Ready to send?"
     
     kb = [
         [KeyboardButton(text="✅ Confirm")],
@@ -458,9 +457,10 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
     vehicle_id = user_data.get("vehicle_id")
     category_id = user_data.get("ai_extracted_category_id")
     priority_id = user_data.get("ai_extracted_priority_id")
+    ai_suggestion = user_data.get("ai_suggestion")  # Correctly pulled via the unified key
     
     try:
-        # Save ticket to database
+        # Pass ai_suggestion directly to create_ticket_for_telegram parameters
         result = await asyncio.to_thread(
             create_ticket_for_telegram,
             title,
@@ -469,6 +469,7 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
             vehicle_id=vehicle_id,
             ticket_category_id=int(category_id),
             priority_level_id=int(priority_id),
+            ai_suggestion=ai_suggestion  # Unified DB entry point parameter mapping
         )
         ticket_id = result.get("ticket_id")
         driver_id = result.get("driver_id")
@@ -478,9 +479,14 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
             await message.answer("Uploading your media, please wait...")
             await _process_ticket_media(message.bot, ticket_id, driver_id, media_ids)
 
+        success_response = f"🚛 Ticket submitted successfully! (ID: {ticket_id})"
+        if ai_suggestion:
+            success_response += f"\n\n🚨 <b>Reminder SOP Action Plan:</b>\n{ai_suggestion}"
+
         await message.answer(
-            f"🚛 Ticket submitted successfully! (ID: {ticket_id})",
+            success_response,
             reply_markup=ReplyKeyboardRemove(),
+            parse_mode="HTML"
         )
     except Exception as exc:
         print(f"Ticket creation failed: {exc}")
@@ -498,11 +504,7 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
         await clear_state_preserving_ai_mode(state)
 
 
-
-
-
-
-# Capture Media for Regular Flow (Photo/Video)
+# --- REGULAR USUAL MODE FLOW ---
 @router.message(TicketForm.waiting_for_media, F.photo | F.video)
 async def handle_media(message: Message, state: FSMContext):
     """Handle media upload in regular flow"""
@@ -546,6 +548,7 @@ async def finalize_ticket(message: Message, state: FSMContext):
             str(message.chat.id),
             vehicle_id=vehicle_id,
             ticket_category_id=ticket_category_id,
+            ai_suggestion=None  # Standard tickets don't include RAG logic
         )
         ticket_id = result.get("ticket_id")
         driver_id = result.get("driver_id")
@@ -576,6 +579,7 @@ async def finalize_ticket(message: Message, state: FSMContext):
         await clear_state_preserving_ai_mode(state)
 
 
+# --- GENERAL INTERFACE SYSTEM ---
 @router.message(F.text == "📋 Check Ticket Status", StateFilter("*"))
 async def start_status_check(message: Message, state: FSMContext):
     await state.set_state(TicketForm.viewing_tickets)
@@ -590,7 +594,6 @@ async def start_status_check(message: Message, state: FSMContext):
         await clear_state_preserving_ai_mode(state)
         return
     
-    # Create buttons for each ticket using titles
     kb = []
     ticket_lookup = {}
     for ticket in user_tickets:
@@ -657,7 +660,7 @@ async def back_to_main(message: Message, state: FSMContext):
 
 
 def format_ticket_details(ticket: dict) -> str:
-    """Format ticket details for display"""
+    """Format ticket details for display including AI instructions if populated"""
     status_emoji = {
         "OPEN": "🟢",
         "IN_PROGRESS": "🔵", 
@@ -666,7 +669,7 @@ def format_ticket_details(ticket: dict) -> str:
     }
     emoji = status_emoji.get(ticket.get("status", "OPEN"), "⚪")
     
-    return (
+    text_blob = (
         f"{emoji} <b>Status:</b> {ticket.get('status', 'Unknown')}\n"
         f"<b>Category:</b> {ticket.get('category', 'N/A')}\n"
         f"<b>Vehicle:</b> {ticket.get('vehicle', 'N/A')}\n"
@@ -674,6 +677,12 @@ def format_ticket_details(ticket: dict) -> str:
         f"<b>Description:</b> {ticket.get('description', 'N/A')}\n"
         f"<b>Created:</b> {ticket.get('created_at', 'N/A')}\n"
     )
+    
+    # Updated text layout extraction targeting unified property key
+    if ticket.get("ai_suggestion"):
+        text_blob += f"\n📋 <b>AI SOP Solution Plan:</b>\n<i>{ticket['ai_suggestion']}</i>\n"
+        
+    return text_blob
 
 
 @router.message(Command("premium"), StateFilter("*"))
