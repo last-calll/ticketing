@@ -205,7 +205,7 @@ async def process_ai_description(message: Message, state: FSMContext):
     lookup_data = await asyncio.to_thread(get_ai_lookup_data)
     ai_service = AIService()
     try:
-        print(f"[AI] Analyzing description with model={ai_service.model}")
+        print(f"[AI] Analyzing description with model={ai_service.classify_model}")
         await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
         extraction = await ai_service.analyze_description(issue_text, lookup_data)
         print(f"[AI] Extraction result: {extraction}")

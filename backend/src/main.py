@@ -43,6 +43,9 @@ from src.s3_utils import upload_file_to_s3, get_s3_client, AWS_S3_BUCKET
 from dotenv import load_dotenv
 from fastapi.responses import StreamingResponse
 
+from src.bot.ingest_docs import build_vector_database
+import os
+
 load_dotenv()
 
 
@@ -849,6 +852,23 @@ def get_analytics_summary(db: Session = Depends(get_db)):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
         )
 
+
+@app.post("/admin/upload-rag-pdf")
+async def upload_rag_pdf(file: UploadFile = File(...)):
+    """Upload a PDF (manager) -> store in S3 -> trigger ingestion into pgvector."""
+    content = await file.read()
+    filename = file.filename or "uploaded.pdf"
+
+    s3_key = await upload_file_to_s3(content, filename, file.content_type or "application/pdf")
+    print(f"[Upload] Saved to S3 key: {s3_key}")
+
+    try:
+        await build_vector_database(pdf_bytes=content, s3_key=s3_key)
+    except Exception as e:
+        print(f"[Upload] Ingestion failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+    return {"message": "Uploaded and ingested", "s3_object_key": s3_key}
 
 if __name__ == "__main__":
     uvicorn.run("src.main:app", host="0.0.0.0", port=8000, reload=True)

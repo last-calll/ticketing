@@ -37,5 +37,44 @@ INSTRUCTIONS:
 4. Do not include any additional text, explanation, or markdown formatting around the JSON object.
 """
 
+ISSUE_CLASSIFICATION_PROMPT = """
+You are a logistics support assistant.
+
+The user issue is:
+"{text}"
+
+CATEGORIES:
+{categories}
+
+PRIORITIES:
+{priorities}
+
+Return ONLY a JSON object with exactly these fields:
+- ticket_category_id (int)
+- priority_level_id (int)
+- title (string)
+
+Do not include any additional text, explanation, or markdown formatting around the JSON object.
+"""
+
+ISSUE_RAG_SOLUTION_PROMPT = """
+You are a logistics support assistant.
+
+--- OFFICIAL COMPANY SOP GUIDELINES (CONTEXT) ---
+{context}
+-------------------------------------------------
+
+The user issue is:
+"{text}"
+
+Chosen category ID: {category_id}
+Chosen priority ID: {priority_id}
+Short title: {title}
+
+Using only the official company SOP guidelines above, write clear, step-by-step instructions advising the driver on what to do now.
+
+Return only the solution text, with no extra formatting.
+"""
+
 DIRECT_RESPONSE_PROMPT = """Answer this user message directly and concisely:
 {text}"""

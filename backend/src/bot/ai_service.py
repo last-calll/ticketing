@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from src.bot.rag_service import RAGService
 
 # Import the templates from your prompts file
-from src.bot.prompts import ISSUE_ANALYSIS_PROMPT, DIRECT_RESPONSE_PROMPT
+from src.bot.prompts import ISSUE_CLASSIFICATION_PROMPT, ISSUE_RAG_SOLUTION_PROMPT, DIRECT_RESPONSE_PROMPT
 
 # Enforces the schema directly matching your backend database column name
 class TicketAnalysis(BaseModel):
@@ -18,8 +18,8 @@ class TicketAnalysis(BaseModel):
 
 class AIService:
     def __init__(self):
-        # LiteLLM infers the provider from the prefix (e.g., "mistral/mistral-large")
-        self.model = os.getenv("LLM_MODEL_NAME", "mistral/mistral-large")
+        self.classify_model = os.getenv("LLM_CLASSIFY_MODEL", "mistral/mistral-small")
+        self.rag_model = os.getenv("LLM_RAG_GENERATION_MODEL", os.getenv("LLM_MODEL_NAME", "mistral/mistral-large"))
         self.rag = RAGService()
 
     async def analyze_description(self, text: str, lookup_data: dict) -> Dict[str, Any]:
@@ -27,41 +27,61 @@ class AIService:
         categories = lookup_data.get("categories", [])
         priorities = lookup_data.get("priorities", [])
 
-        # 1. Fetch matching document context snippets from your local 219 ChromaDB chunks
-        context_guidelines = await self.rag.retrieve_context(query=text, top_k=2)
-
-        # 2. Inject context, text, categories, and priorities into your prompt template
-        prompt = ISSUE_ANALYSIS_PROMPT.format(
-            context=context_guidelines,
+        classification_prompt = ISSUE_CLASSIFICATION_PROMPT.format(
             text=text,
             categories=json.dumps(categories, indent=2),
-            priorities=json.dumps(priorities, indent=2)
+            priorities=json.dumps(priorities, indent=2),
         )
 
-        # LiteLLM normalizes structured outputs across providers using the Pydantic schema
-        response = await acompletion(
-            model=self.model,
-            messages=[{"role": "user", "content": prompt}],
-            response_format=TicketAnalysis,
-            api_key=os.getenv("LLM_API_KEY")
+        print("[AI] Running classification using", self.classify_model)
+        classification_response = await acompletion(
+            model=self.classify_model,
+            messages=[{"role": "user", "content": classification_prompt}],
+            api_key=os.getenv("LLM_API_KEY"),
         )
-        
-        structured_content = response.choices[0].message.content
-        
-        # Parse output safely depending on how the underlying model yields data
-        if isinstance(structured_content, str):
-            result = json.loads(structured_content)
-        elif hasattr(structured_content, "model_dump"):
-            result = structured_content.model_dump()
+
+        classification_content = classification_response.choices[0].message.content
+        if isinstance(classification_content, str):
+            classification = json.loads(classification_content)
+        elif hasattr(classification_content, "model_dump"):
+            classification = classification_content.model_dump()
         else:
-            result = dict(structured_content)
+            classification = dict(classification_content)
+
+        print(f"[AI] Classification result: {classification}")
+
+        context_guidelines = await self.rag.retrieve_context(query=text, top_k=2)
+        prompt = ISSUE_RAG_SOLUTION_PROMPT.format(
+            context=context_guidelines,
+            text=text,
+            category_id=classification.get("ticket_category_id"),
+            priority_id=classification.get("priority_level_id"),
+            title=classification.get("title"),
+        )
+
+        print("[AI] Running RAG generation using", self.rag_model)
+        response = await acompletion(
+            model=self.rag_model,
+            messages=[{"role": "user", "content": prompt}],
+            api_key=os.getenv("LLM_API_KEY"),
+        )
+
+        ai_suggestion = response.choices[0].message.content.strip()
+        print(f"[AI] Generated RAG suggestion: {ai_suggestion}")
+
+        result = {
+            "ticket_category_id": classification.get("ticket_category_id"),
+            "priority_level_id": classification.get("priority_level_id"),
+            "title": classification.get("title"),
+            "ai_suggestion": ai_suggestion,
+        }
 
         print(f"[AI] Structured response with RAG: {result}")
         return result
 
 
 async def get_ai_response(text: str) -> str:
-    model = os.getenv("LLM_MODEL_NAME", "mistral/mistral-large")
+    model = os.getenv("LLM_RAG_GENERATION_MODEL", os.getenv("LLM_MODEL_NAME", "mistral/mistral-large"))
     prompt = DIRECT_RESPONSE_PROMPT.format(text=text)
 
     response = await acompletion(

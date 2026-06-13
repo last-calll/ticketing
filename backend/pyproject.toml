@@ -17,7 +17,6 @@ dependencies = [
     "mistralai>=2.4.5",
     "aioboto3>=15.5.0",
     "python-multipart>=0.0.29",
-    "chromadb>=1.5.9",
     "pypdf>=6.12.2",
 ]
 
