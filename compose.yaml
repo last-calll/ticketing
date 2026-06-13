@@ -33,6 +33,8 @@ services:
       - AWS_REGION=${AWS_REGION}  # not needed for rustfs but needed for boto3
       - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
       - LLM_MODEL_NAME=${LLM_MODEL_NAME}
+      - LLM_RAG_GENERATION_MODEL=${LLM_RAG_GENERATION_MODEL}
+      - LLM_EMBEDDING_MODEL=${LLM_EMBEDDING_MODEL}
       - LLM_API_KEY=${LLM_API_KEY}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
@@ -41,7 +43,7 @@ services:
       - ./backend:/app
       # Anonymous volume to prevent local .venv from overriding container's .venv
       - /app/.venv
-      - ./SOP-OPS-2026-V1.pdf:/SOP-OPS-2026-V1.pdf
+      - ./SOP-OPS-2026-V2.pdf:/SOP-OPS-2026-V2.pdf
     networks:
       - app-network
     depends_on:
@@ -62,6 +64,8 @@ services:
       - AWS_REGION=${AWS_REGION}  # not needed for rustfs but needed for boto3
       - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
       - LLM_MODEL_NAME=${LLM_MODEL_NAME}
+      - LLM_RAG_GENERATION_MODEL=${LLM_RAG_GENERATION_MODEL}
+      - LLM_EMBEDDING_MODEL=${LLM_EMBEDDING_MODEL}
       - LLM_API_KEY=${LLM_API_KEY}
     volumes:
       - ./backend:/app
