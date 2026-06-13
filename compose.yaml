@@ -43,7 +43,6 @@ services:
       - ./backend:/app
       # Anonymous volume to prevent local .venv from overriding container's .venv
       - /app/.venv
-      - ./SOP-OPS-2026-V2.pdf:/SOP-OPS-2026-V2.pdf
     networks:
       - app-network
     depends_on:

@@ -214,12 +214,3 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-
-# Ignore local vector DB and binary artifacts
-chroma_db_storage/
-*.sqlite3
-chroma.sqlite3
-.chroma/
-
-# Ignore old ChromaDB binary data
-backend/chroma_db_storage/

@@ -5,5 +5,4 @@ __pycache__/
 .idea/
 
 # Block raw demo files and scripts at the project root
-/SOP-OPS-2026-V2.pdf
-/scripts/
+*.pdf

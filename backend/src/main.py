@@ -38,6 +38,7 @@ from src.schemas import (
     HistorySchema,
     DriverNested,
     StaffRead,
+    RAGUploadResponse,
 )
 from src.s3_utils import upload_file_to_s3, get_s3_client, AWS_S3_BUCKET
 from dotenv import load_dotenv
@@ -853,7 +854,7 @@ def get_analytics_summary(db: Session = Depends(get_db)):
         )
 
 
-@app.post("/admin/upload-rag-pdf")
+@app.post("/admin/upload-rag-pdf", response_model=RAGUploadResponse)
 async def upload_rag_pdf(file: UploadFile = File(...)):
     """Upload a PDF (manager) -> store in S3 -> trigger ingestion into pgvector."""
     content = await file.read()
@@ -866,9 +867,12 @@ async def upload_rag_pdf(file: UploadFile = File(...)):
         await build_vector_database(pdf_bytes=content, s3_key=s3_key)
     except Exception as e:
         print(f"[Upload] Ingestion failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
-    return {"message": "Uploaded and ingested", "s3_object_key": s3_key}
+    return RAGUploadResponse(
+        message="Uploaded and ingested",
+        s3_object_key=s3_key
+    )
 
 if __name__ == "__main__":
     uvicorn.run("src.main:app", host="0.0.0.0", port=8000, reload=True)

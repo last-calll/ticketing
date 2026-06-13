@@ -16,6 +16,7 @@ from .user import DriverCreate, StaffRead
 from .category import Category
 from .priority_level import PriorityLevel
 from .analytics import AnalyticsSummary
+from .rag import RAGUploadResponse
 
 TicketCategory = Category
 
@@ -38,4 +39,5 @@ __all__ = [
     "TicketCategory",
     "PriorityLevel",
     "AnalyticsSummary",
+    "RAGUploadResponse",
 ]
