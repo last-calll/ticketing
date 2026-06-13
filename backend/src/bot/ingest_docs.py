@@ -108,7 +108,10 @@ async def build_vector_database(pdf_path: str | None = None, pdf_bytes: bytes | 
             for j, data_item in enumerate(response.data):
                 chunk_index = i + j
                 vector = data_item["embedding"]
-                doc_id = f"doc_chunk_{chunk_index}_{uuid.uuid4().hex[:6]}"
+                if s3_key:
+                    doc_id = f"{s3_key}#chunk_{chunk_index}"
+                else:
+                    doc_id = f"doc_chunk_{chunk_index}_{uuid.uuid4().hex[:6]}"
                 doc_text = batch_chunks[j]
                 cur.execute(
                     f"INSERT INTO {table_name} (id, document, embedding) VALUES (%s, %s, %s) ON CONFLICT (id) DO UPDATE SET document=EXCLUDED.document, embedding=EXCLUDED.embedding;",
@@ -127,9 +130,13 @@ async def build_vector_database(pdf_path: str | None = None, pdf_bytes: bytes | 
                 response = embedding(model=model, input=batch_chunks, api_key=api_key)
                 for j, data_item in enumerate(response.data):
                     chunk_index = i + j
+                    if s3_key:
+                        doc_id = f"{s3_key}#chunk_{chunk_index}"
+                    else:
+                        doc_id = f"doc_chunk_{chunk_index}_{uuid.uuid4().hex[:6]}"
                     cur.execute(
                         f"INSERT INTO {table_name} (id, document, embedding) VALUES (%s, %s, %s) ON CONFLICT (id) DO UPDATE SET document=EXCLUDED.document, embedding=EXCLUDED.embedding;",
-                        (f"doc_chunk_{chunk_index}_{uuid.uuid4().hex[:6]}", batch_chunks[j], Vector(data_item["embedding"])),
+                        (doc_id, batch_chunks[j], Vector(data_item["embedding"])),
                     )
                 conn.commit()
             else:
