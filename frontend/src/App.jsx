@@ -58,6 +58,8 @@ function App() {
     priority_level_id: '',
     status_id: '',
     original_message_lang_id: '',
+    title: '',
+    description: '',
     original_message: ''
   });
 
@@ -68,7 +70,6 @@ function App() {
     ticket_category_id: '',
     priority_level_id: '',
     resolution_type_id: '',
-    description_translated: '',
     ai_suggestion: '',
     resolution_notes: '',
     operator_id: '',
@@ -334,12 +335,14 @@ function App() {
         priority_level_id: parseInt(createFormData.priority_level_id),
         status_id: parseInt(createFormData.status_id),
         original_message_lang_id: parseInt(createFormData.original_message_lang_id),
-        original_message: createFormData.original_message
+        title: createFormData.title,
+        description: createFormData.description,
+        original_message: createFormData.description
       });
       setIsCreateModalOpen(false);
       setCreateFormData({
         vehicle_id: '', driver_id: '', ticket_category_id: '', priority_level_id: '',
-        status_id: '', original_message_lang_id: '', original_message: ''
+        status_id: '', original_message_lang_id: '', title: '', description: '', original_message: ''
       });
       refreshTickets();
     } catch (err) {
@@ -354,7 +357,6 @@ function App() {
       ticket_category_id: t.ticket_category_id || '',
       priority_level_id: t.priority_level_id || '',
       resolution_type_id: t.resolution_type_id || '',
-      description_translated: t.description_translated || '',
       ai_suggestion: t.ai_suggestion || '',
       resolution_notes: t.resolution_notes || '',
       operator_id: t.operator ? t.operator.id : '',
@@ -369,7 +371,6 @@ function App() {
       if (editFormData.ticket_category_id) payload.ticket_category_id = parseInt(editFormData.ticket_category_id);
       if (editFormData.priority_level_id) payload.priority_level_id = parseInt(editFormData.priority_level_id);
       if (editFormData.resolution_type_id) payload.resolution_type_id = parseInt(editFormData.resolution_type_id);
-      if (editFormData.description_translated !== '') payload.description_translated = editFormData.description_translated;
       if (editFormData.ai_suggestion !== '') payload.ai_suggestion = editFormData.ai_suggestion;
       if (editFormData.resolution_notes !== '') payload.resolution_notes = editFormData.resolution_notes;
 
@@ -576,7 +577,7 @@ function App() {
 
             <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0', marginBottom: '10px' }}>
               <h5 style={{ margin: '0 0 8px 0', color: '#475569' }}>Description</h5>
-              <p style={{ margin: 0 }}>{t.description_translated || 'None'}</p>
+              <p style={{ margin: 0 }}>{t.description || 'None'}</p>
             </div>
 
             <div style={{ background: '#f0fdf4', padding: '12px', borderRadius: '6px', border: '1px solid #bbf7d0', marginBottom: '10px' }}>
@@ -1167,7 +1168,8 @@ function App() {
                   </select>
                 </div>
               </div>
-              <div><label style={labelStyle}>Message / Description:</label><textarea required style={{ ...inputStyle, height: '100px', resize: 'vertical' }} value={createFormData.original_message} onChange={(e) => setCreateFormData({ ...createFormData, original_message: e.target.value })} /></div>
+              <div><label style={labelStyle}>Title:</label><input type="text" required style={inputStyle} value={createFormData.title} onChange={(e) => setCreateFormData({ ...createFormData, title: e.target.value })} /></div>
+              <div><label style={labelStyle}>Description:</label><textarea required style={{ ...inputStyle, height: '100px', resize: 'vertical' }} value={createFormData.description} onChange={(e) => setCreateFormData({ ...createFormData, description: e.target.value })} /></div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '15px', paddingTop: '15px', borderTop: '1px solid #f1f5f9' }}>
                 <button type="button" onClick={() => setIsCreateModalOpen(false)} style={{ padding: '10px 15px', cursor: 'pointer', border: '1px solid #cbd5e1', background: '#f8fafc', borderRadius: '6px', fontWeight: '500' }}>Cancel</button>

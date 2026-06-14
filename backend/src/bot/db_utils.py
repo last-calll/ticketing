@@ -171,6 +171,16 @@ def find_vehicle_id(text: str, db: Optional[Session] = None) -> Optional[int]:
 
     return vehicle.id if vehicle else None
 
+def find_vehicle_by_id(vehicle_id: int, db: Optional[Session] = None) -> Optional[Vehicle]:
+    def query(session: Session) -> Optional[Vehicle]:
+        return session.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
+    
+    if db is not None:
+        return query(db)
+    else:
+        with SessionLocal() as session:
+            return query(session)
+
 
 def find_category_id(text: str, db: Optional[Session] = None) -> Optional[int]:
     normalized = text.strip().lower()
@@ -203,12 +213,11 @@ def create_ticket_for_telegram(
     vehicle_id: Optional[int] = None,
     ticket_category_id: Optional[int] = None,
     priority_level_id: Optional[int] = None,
-    ai_suggestion: Optional[str] = None,  # Reverted parameter name
+    ai_suggestion: Optional[str] = None,
+    original_message: Optional[str] = None,
 ) -> dict:
     if not title or not description:
         raise ValueError("Title and description are required to create a ticket")
-
-    original_message = f"Title: {title.strip()}\nDescription: {description.strip()}"
 
     with SessionLocal() as db:
         driver = get_or_create_driver(chat_id=telegram_chat_id, db=db)
@@ -224,8 +233,10 @@ def create_ticket_for_telegram(
             ticket_category_id=ticket_category_id,
             priority_level_id=priority_level_id or get_default_priority_id(db),
             status_id=get_default_status_id(db),
-            original_message_lang_id=get_language_id(db, original_message),
-            original_message=original_message,
+            original_message_lang_id=get_language_id(db, description),
+            title=title.strip(),
+            description=description.strip(),
+            original_message=original_message.strip() if original_message else description.strip(),
             ai_suggestion=ai_suggestion,  # Passed seamlessly into schema validation
         )
 

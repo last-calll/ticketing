@@ -143,10 +143,7 @@ def _prepare_ticket_response(ticket: Ticket) -> dict:
         )
 
 
-    # Parse title/description logic for display if needed
-    if not data.get("title") and ticket.original_message:
-        raw_title_line = ticket.original_message.split("\n")[0]
-        data["title"] = raw_title_line.replace("Title: ", "", 1).strip()
+    # We no longer parse title/description manually as they are separate columns
 
     if hasattr(ticket, "comments"):
         data["comments"] = [
@@ -273,6 +270,8 @@ def create_ticket(data: TicketCreate, db: Session = Depends(get_db)):
             priority_level_id=data.priority_level_id,
             status_id=data.status_id,
             original_message_lang_id=data.original_message_lang_id,
+            title=data.title,
+            description=data.description,
             original_message=data.original_message,
             ai_suggestion=data.ai_suggestion,
             source="WEB",

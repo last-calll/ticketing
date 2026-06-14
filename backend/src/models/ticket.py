@@ -29,7 +29,8 @@ class Ticket(Base):
     )
 
     original_message = Column(Text, nullable=False)
-    description_translated = Column(Text, nullable=True)
+    title = Column(Text, nullable=False)
+    description = Column(Text, nullable=False)
     
     # Kept intact: Houses all RAG SOP instructions 
     ai_suggestion = Column(Text, nullable=True)

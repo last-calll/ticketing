@@ -126,8 +126,9 @@ CREATE TABLE IF NOT EXISTS ticketing.tickets (
     status_id INTEGER NOT NULL REFERENCES ticketing.ticket_statuses(id),
     resolution_type_id INTEGER NULL REFERENCES ticketing.resolution_types(id),
     original_message_lang_id INTEGER NOT NULL REFERENCES ticketing.languages(id),
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
     original_message TEXT NOT NULL,
-    description_translated TEXT NULL,
     ai_suggestion TEXT NULL,
     resolution_notes TEXT NULL,
     source VARCHAR(50) NOT NULL DEFAULT 'WEB',
@@ -263,10 +264,10 @@ INSERT INTO vault.drivers_pii (driver_id, full_name, phone_number) VALUES
 (2, 'Jonas Jonaitis', '+37012345678')
 ON CONFLICT (driver_id) DO UPDATE SET full_name = EXCLUDED.full_name, phone_number = EXCLUDED.phone_number, updated_at = NOW();
 
-INSERT INTO ticketing.tickets (id, vehicle_id, driver_id, operator_id, ticket_category_id, priority_level_id, status_id, original_message_lang_id, original_message) OVERRIDING SYSTEM VALUE VALUES
-(1, 1, 1, 2, 1, 4, 2, 1, 'Engine overheating on highway M1'),
-(2, 2, 2, NULL, 2, 2, 1, 4, 'Problema su dokumentais pasienyje')
-ON CONFLICT (id) DO UPDATE SET original_message = EXCLUDED.original_message;
+INSERT INTO ticketing.tickets (id, vehicle_id, driver_id, operator_id, ticket_category_id, priority_level_id, status_id, original_message_lang_id, title, description, original_message) OVERRIDING SYSTEM VALUE VALUES
+(1, 1, 1, 2, 1, 4, 2, 1, 'Engine overheating', 'Engine overheating on highway M1', 'Engine overheating on highway M1'),
+(2, 2, 2, NULL, 2, 2, 1, 4, 'Problema su dokumentais', 'Problema su dokumentais pasienyje', 'Problema su dokumentais pasienyje')
+ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description, original_message = EXCLUDED.original_message;
 
 INSERT INTO ticketing.ticket_history (id, ticket_id, staff_id, event_type_id, event_payload) OVERRIDING SYSTEM VALUE VALUES
 (1, 1, NULL, 1, '{"info": "Initial report from Telegram"}'),

@@ -63,6 +63,8 @@ class TicketCreate(BaseModel):
     priority_level_id: int
     status_id: int
     original_message_lang_id: int
+    title: str
+    description: str
     original_message: str
     # Reverted back: holds the AI RAG instructions during automated system creation
     ai_suggestion: Optional[str] = None  
@@ -78,7 +80,6 @@ class TicketUpdate(BaseModel):
     ticket_category_id: Optional[int] = None
     priority_level_id: Optional[int] = None
     resolution_type_id: Optional[int] = None
-    description_translated: Optional[str] = None
     ai_suggestion: Optional[str] = None  # Receives manual supervisor tweaks smoothly
     resolution_notes: Optional[str] = None
 
@@ -141,11 +142,11 @@ class Ticket(BaseModel):
     updated_at: datetime
     operator_id: Optional[int] = None
     resolution_type_id: Optional[int] = None
-    description_translated: Optional[str] = None
     ai_suggestion: Optional[str] = None
     resolution_notes: Optional[str] = None
     source: str
-    title: Optional[str] = None
+    title: str
+    description: str
     priority: Optional[PriorityLevel] = None
     status: Optional[TicketStatus] = None
     category: Optional[TicketCategory] = None

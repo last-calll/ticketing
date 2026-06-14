@@ -182,10 +182,10 @@ async def process_category(message: Message, state: FSMContext):
         )
         return
 
-    await state.update_data(ticket_category_id=category_id)
-    await state.set_state(TicketForm.waiting_for_title)
+    await state.update_data(ticket_category_id=category_id, ticket_category_name=category_text)
+    await state.set_state(TicketForm.waiting_for_description)
     await message.answer(
-        "Great. Now enter a short title for the ticket:",
+        "Great. Now please describe the problem in detail:",
         reply_markup=ReplyKeyboardRemove(),
     )
 
@@ -221,9 +221,10 @@ async def _analyze_and_preview_ai_description(message: Message, state: FSMContex
     ticket_category_id = extraction.get("ticket_category_id")
     priority_level_id = extraction.get("priority_level_id")
     title = extraction.get("title")
+    ai_description = extraction.get("description")
     ai_suggestion = extraction.get("ai_suggestion", "")
 
-    if not ticket_category_id or not priority_level_id or not title:
+    if not ticket_category_id or not priority_level_id or not title or not ai_description:
         await message.answer(
             "The AI couldn't extract all required fields from your description. Please try describing your issue again with more details (you can type or send another voice message)."
         )
@@ -234,7 +235,8 @@ async def _analyze_and_preview_ai_description(message: Message, state: FSMContex
         ai_extracted_title=title,
         ai_extracted_category_id=ticket_category_id,
         ai_extracted_priority_id=priority_level_id,
-        ai_extracted_description=issue_text,
+        ai_extracted_description=ai_description,
+        original_message=issue_text,
         ai_suggestion=ai_suggestion
     )
 
@@ -256,6 +258,7 @@ async def _analyze_and_preview_ai_description(message: Message, state: FSMContex
     preview_text = (
         "🤖 <b>AI Preview</b>\n\n"
         f"<b>Title:</b> {title}\n"
+        f"<b>Description:</b> {ai_description}\n"
         f"<b>Category:</b> {category_name}\n"
         f"<b>Priority:</b> {priority_name}\n\n"
     )
@@ -453,6 +456,7 @@ async def edit_ai_description(message: Message, state: FSMContext):
     preview_text = (
         "🤖 <b>AI Preview (Edited)</b>\n\n"
         f"<b>Title:</b> {title}\n"
+        f"<b>Description:</b> {data.get('ai_extracted_description')}\n"
         f"<b>Category:</b> {category_name}\n"
         f"<b>Priority:</b> {priority_name}\n\n"
     )
@@ -518,6 +522,7 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
     
     title = user_data.get("ai_extracted_title")
     description = user_data.get("ai_extracted_description")
+    original_message = user_data.get("original_message")
     vehicle_id = user_data.get("vehicle_id")
     category_id = user_data.get("ai_extracted_category_id")
     priority_id = user_data.get("ai_extracted_priority_id")
@@ -533,7 +538,8 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
             vehicle_id=vehicle_id,
             ticket_category_id=int(category_id),
             priority_level_id=int(priority_id),
-            ai_suggestion=ai_suggestion  # Unified DB entry point parameter mapping
+            ai_suggestion=ai_suggestion,  # Unified DB entry point parameter mapping
+            original_message=original_message
         )
         ticket_id = result.get("ticket_id")
         driver_id = result.get("driver_id")
@@ -600,23 +606,29 @@ async def handle_media(message: Message, state: FSMContext):
 @router.message(TicketForm.waiting_for_media, F.text.in_(["✅ Done (No Media)", "✅ Finish Media"]))
 async def finalize_ticket(message: Message, state: FSMContext):
     user_data = await state.get_data()
-    title = user_data.get("title")
     description = user_data.get("description")
     vehicle_id = user_data.get("vehicle_id")
     ticket_category_id = user_data.get("ticket_category_id")
+    ticket_category_name = user_data.get("ticket_category_name", "General")
 
-    if not title or not description or not vehicle_id or not ticket_category_id:
+    if not description or not vehicle_id or not ticket_category_id:
         await message.answer(
-            "I need a title, description, vehicle, and category to create the ticket. Please try again.",
+            "I need a description, vehicle, and category to create the ticket. Please try again.",
             reply_markup=ReplyKeyboardRemove(),
         )
         await clear_state_preserving_ai_mode(state)
         return
 
     try:
+        # Auto-generate title
+        from src.bot.db_utils import find_vehicle_by_id
+        vehicle_obj = await asyncio.to_thread(find_vehicle_by_id, vehicle_id)
+        license_plate = vehicle_obj.license_plate if vehicle_obj else f"Vehicle {vehicle_id}"
+        auto_title = f"{license_plate} - {ticket_category_name}"
+
         result = await asyncio.to_thread(
             create_ticket_for_telegram,
-            title,
+            auto_title,
             description,
             str(message.chat.id),
             vehicle_id=vehicle_id,

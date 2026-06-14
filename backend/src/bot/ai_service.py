@@ -13,6 +13,7 @@ class TicketAnalysis(BaseModel):
     ticket_category_id: int = Field(description="The matching database ID for the category")
     priority_level_id: int = Field(description="The matching database ID for the priority level")
     title: str = Field(description="A short summary title between 5 to 10 words")
+    description: str = Field(description="A clear, professional summary of the issue translated to English if necessary")
     ai_suggestion: str = Field(description="Step-by-step instructions derived ONLY from the provided company SOP context guidelines to assist the driver immediately")
 
 
@@ -73,6 +74,7 @@ class AIService:
             "ticket_category_id": classification.get("ticket_category_id"),
             "priority_level_id": classification.get("priority_level_id"),
             "title": classification.get("title"),
+            "description": classification.get("description"),
             "ai_suggestion": ai_suggestion,
         }
 
