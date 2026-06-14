@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import api from './api';
 import './App.css';
 import { Pie, Bar } from 'react-chartjs-2';
@@ -13,6 +13,11 @@ function App() {
 
   // Lookup Data
   const [categories, setCategories] = useState([]);
+
+  const ticketsRef = useRef(tickets);
+  useEffect(() => {
+    ticketsRef.current = tickets;
+  }, [tickets]);
   const [priorities, setPriorities] = useState([]);
   const [statuses, setStatuses] = useState([]);
   const [languages, setLanguages] = useState([]);
@@ -194,6 +199,35 @@ function App() {
     refreshTickets();
     fetchReferenceData();
   }, []);
+
+  useEffect(() => {
+    const interval = setInterval(async () => {
+      try {
+        const res = await api.get('/tickets');
+        const incoming = res.data || [];
+        const prevTickets = ticketsRef.current;
+        if (prevTickets && prevTickets.length > 0) {
+          const newTickets = incoming.filter(
+            (newT) => !prevTickets.some((oldT) => oldT.id === newT.id)
+          );
+          if (newTickets.length > 0) {
+            const msg = newTickets.length === 1
+              ? `New ticket created!\nID: ${newTickets[0].id}\nTitle: ${newTickets[0].title || 'N/A'}`
+              : `${newTickets.length} new tickets created!`;
+            alert(msg);
+            if (role === 'MANAGER') {
+              fetchAnalytics();
+            }
+          }
+        }
+        setTickets(incoming);
+      } catch (err) {
+        console.error('Error polling tickets:', err);
+      }
+    }, 5000);
+
+    return () => clearInterval(interval);
+  }, [role]);
 
   useEffect(() => {
     if (role === 'MANAGER') {
