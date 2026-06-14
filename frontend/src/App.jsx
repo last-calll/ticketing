@@ -238,7 +238,7 @@ function App() {
               ? `New ticket created!\nID: ${newTickets[0].id}\nTitle: ${newTickets[0].title || 'N/A'}`
               : `${newTickets.length} new tickets created!`;
             alert(msg);
-            if (role === 'MANAGER') {
+            if (role.toUpperCase() === 'MANAGER') {
               fetchAnalytics();
             }
           }
@@ -253,7 +253,7 @@ function App() {
   }, [role]);
 
   useEffect(() => {
-    if (role === 'MANAGER') {
+    if (role.toUpperCase() === 'MANAGER') {
       fetchAnalytics();
       fetchSopDocuments();
       fetchDocumentCategories();
@@ -504,7 +504,7 @@ function App() {
   let myCompletedTickets = [];
   let generalCompletedTickets = [];
 
-  if (role === 'OPERATOR') {
+  if (role.toUpperCase() === 'OPERATOR') {
     myTickets = activeTickets.filter(t => t.operator?.id === 1);
     myCompletedTickets = completedTickets.filter(t => t.operator?.id === 1);
     // General tickets for an operator are only the unassigned ones
@@ -533,33 +533,33 @@ function App() {
           <div className="header-actions">
             <span className="badge">{currentStatusDisplay}</span>
 
-            {role !== 'MANAGER' && !t.operator && (
+            {role.toUpperCase() !== 'MANAGER' && !t.operator && (
               <button onClick={() => handleClaimOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#8b5cf6', color: 'white', border: 'none' }}>Claim Operator</button>
             )}
-            {role !== 'MANAGER' && t.operator && t.operator.id === 1 && (
+            {role.toUpperCase() !== 'MANAGER' && t.operator && t.operator.id === 1 && (
               <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none' }}>Drop Ticket</button>
             )}
-            {role === 'MANAGER' && t.operator && (
+            {role.toUpperCase() === 'MANAGER' && t.operator && (
               <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none' }}>Remove Operator</button>
             )}
 
-            {(role === 'MANAGER' || t.operator?.id === 1) && (
+            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === 1) && (
               <button onClick={() => openEditModal(t)} className="btn-status" style={{ marginLeft: '10px' }}>Edit</button>
             )}
 
-            {(role === 'MANAGER' || t.operator?.id === 1) && currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
+            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === 1) && currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
               <button onClick={() => openResolveModal(t)} className="btn-status" style={{ marginLeft: '5px', background: '#10b981', color: 'white', border: 'none' }}>Resolve</button>
             )}
-            {(role === 'MANAGER' || t.operator?.id === 1) && currentStatus === 'RESOLVED' && (
+            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === 1) && currentStatus === 'RESOLVED' && (
               <button onClick={() => handleReopenTicket(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#f5a623', color: 'white', border: 'none' }}>Unresolve</button>
             )}
 
-            {role === 'MANAGER' && (
+            {role.toUpperCase() === 'MANAGER' && (
               <button onClick={() => handleDelete(t.id)} className="btn-delete" style={{ marginLeft: '5px' }}>Delete</button>
             )}
           </div>
         </div>
-        <p className="ticket-meta"><strong>Vehicle:</strong> {t.vehicle?.license_plate || 'Unknown'} | <strong>Priority:</strong> {t.priority?.label} {role === 'MANAGER' && t.operator && ` | Operator: ${t.operator.full_name}`}</p>
+        <p className="ticket-meta"><strong>Vehicle:</strong> {t.vehicle?.license_plate || 'Unknown'} | <strong>Priority:</strong> {t.priority?.label} {role.toUpperCase() === 'MANAGER' && t.operator && ` | Operator: ${t.operator.full_name}`}</p>
 
         <div className="ticket-actions" style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #eee', display: 'flex', gap: '10px' }}>
           <button onClick={() => toggleComments(t.id)} className="btn-status">
@@ -956,12 +956,12 @@ function App() {
           <p className="subtitle">Role: <strong>{role}</strong></p>
         </div>
         <div className="role-switcher">
-          <button className={role === 'OPERATOR' ? 'active' : ''} onClick={() => setRole('OPERATOR')}>Operator</button>
-          <button className={role === 'MANAGER' ? 'active' : ''} onClick={() => setRole('MANAGER')}>Manager</button>
+          <button className={role.toUpperCase() === 'OPERATOR' ? 'active' : ''} onClick={() => setRole('OPERATOR')}>Operator</button>
+          <button className={role.toUpperCase() === 'MANAGER' ? 'active' : ''} onClick={() => setRole('MANAGER')}>Manager</button>
         </div>
       </header>
 
-      {role === 'MANAGER' && analytics && (
+      {role.toUpperCase() === 'MANAGER' && analytics && (
         <section className="manager-dashboard-v2">
           <div className="analytics-grid">
             <div className="stat-card highlights" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
@@ -1137,7 +1137,7 @@ function App() {
           <button onClick={() => { setPriorityFilter(''); setStatusFilter(''); setDateFrom(''); setDateTo(''); setSearchTerm(''); setUnassignedFilter(false); }}>Clear Filters</button>
         </div>
 
-        {role === 'OPERATOR' && (myTickets.length > 0 || myCompletedTickets.length > 0) && (
+        {role.toUpperCase() === 'OPERATOR' && (myTickets.length > 0 || myCompletedTickets.length > 0) && (
           <div className="my-activity-zone" style={{ marginBottom: '20px' }}>
             <h3 className="zone-label" style={{ color: '#8b5cf6' }}>🧑‍💻 My Activity</h3>
             {myTickets.length > 0 && <div className="ticket-list">{myTickets.map(renderTicketCard)}</div>}
