@@ -8,6 +8,7 @@ ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarEle
 
 function App() {
   const [role, setRole] = useState('OPERATOR');
+  const [currentUserId, setCurrentUserId] = useState(1);
   const [tickets, setTickets] = useState([]);
   const [analytics, setAnalytics] = useState(null);
 
@@ -63,13 +64,14 @@ function App() {
     title: '',
     description: '',
     original_message: '',
-    ai_suggestion: ''
+    ai_suggestion: '',
+    staff_id: currentUserId,
   });
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editFormData, setEditFormData] = useState({
     id: null,
-    staff_id: 1,
+    staff_id: currentUserId,
     ticket_category_id: '',
     priority_level_id: '',
     resolution_type_id: '',
@@ -158,7 +160,7 @@ function App() {
     uploadFiles.forEach((file) => {
       formData.append('files', file);
     });
-    formData.append('uploaded_by_staff_id', 1);
+    formData.append('uploaded_by_staff_id', currentUserId);
     if (docCategoryInput) {
       formData.append('document_category_id', parseInt(docCategoryInput));
     }
@@ -292,7 +294,7 @@ function App() {
     try {
       const res = await api.post(`/tickets/${ticketId}/comments`, {
         body: newComment,
-        staff_id: 1,
+        staff_id: currentUserId,
       });
       setComments([...comments, res.data]);
       setNewComment('');
@@ -304,7 +306,6 @@ function App() {
 
   const handleEditComment = async (ticketId, commentId) => {
     try {
-      // Ensure no duplicate api.patch calls here
       const res = await api.patch(`/tickets/${ticketId}/comments/${commentId}`, {
         body: editingCommentBody
       });
@@ -341,12 +342,13 @@ function App() {
         title: createFormData.title,
         description: createFormData.description,
         original_message: createFormData.description,
-        ai_suggestion: createFormData.ai_suggestion || null
+        ai_suggestion: createFormData.ai_suggestion || null,
+        staff_id: currentUserId
       });
       setIsCreateModalOpen(false);
       setCreateFormData({
         vehicle_id: '', driver_id: '', ticket_category_id: '', priority_level_id: '',
-        original_message_lang_id: '', title: '', description: '', original_message: '', ai_suggestion: ''
+        original_message_lang_id: '', title: '', description: '', original_message: '', ai_suggestion: '', staff_id: currentUserId
       });
       refreshTickets();
     } catch (err) {
@@ -378,7 +380,7 @@ function App() {
   const openEditModal = (t) => {
     setEditFormData({
       id: t.id,
-      staff_id: 1,
+      staff_id: currentUserId,
       ticket_category_id: t.ticket_category_id || '',
       priority_level_id: t.priority_level_id || '',
       resolution_type_id: t.resolution_type_id || '',
@@ -392,28 +394,38 @@ function App() {
     setIsEditModalOpen(true);
   };
 
+  const handleStatusChange = async (ticketId, newStatusId) => {
+    try {
+      await api.patch(`/tickets/${ticketId}`, { status_id: parseInt(newStatusId), staff_id: currentUserId });
+      refreshTickets();
+      refreshTicketHistoryIfExpanded(ticketId);
+    } catch (err) {
+      alert('Failed to update status');
+    }
+  };
+
   const handleEditSubmit = async (e) => {
     e.preventDefault();
     try {
-      const payload = { staff_id: editFormData.staff_id };
+      const payload = { staff_id: currentUserId };
       if (editFormData.ticket_category_id) payload.ticket_category_id = parseInt(editFormData.ticket_category_id);
       if (editFormData.priority_level_id) payload.priority_level_id = parseInt(editFormData.priority_level_id);
-      if (editFormData.resolution_type_id) payload.resolution_type_id = parseInt(editFormData.resolution_type_id);
-      if (editFormData.ai_suggestion !== '') payload.ai_suggestion = editFormData.ai_suggestion;
-      if (editFormData.resolution_notes !== '') payload.resolution_notes = editFormData.resolution_notes;
+
       if (editFormData.title !== '') payload.title = editFormData.title;
       if (editFormData.description !== '') payload.description = editFormData.description;
       if (editFormData.status_id) payload.status_id = parseInt(editFormData.status_id);
-      
-      // Handle operator unassignment specifically
+      if (editFormData.ai_suggestion !== undefined && editFormData.ai_suggestion !== null) payload.ai_suggestion = editFormData.ai_suggestion;
+
       payload.operator_id = editFormData.operator_id ? parseInt(editFormData.operator_id) : null;
 
       await api.patch(`/tickets/${editFormData.id}`, payload);
 
-      if (editFormData.operator_id !== '') {
-        await api.patch(`/tickets/${editFormData.id}/operator`, { operator_id: parseInt(editFormData.operator_id), staff_id: editFormData.staff_id });
-      } else {
-        await api.patch(`/tickets/${editFormData.id}/operator`, { operator_id: null, staff_id: editFormData.staff_id });
+      if (editFormData.resolution_notes !== undefined && editFormData.resolution_notes !== '') {
+        await api.patch(`/tickets/${editFormData.id}/resolve`, {
+          resolution_type_id: parseInt(editFormData.resolution_type_id),
+          resolution_notes: editFormData.resolution_notes,
+          staff_id: currentUserId
+        });
       }
 
       setIsEditModalOpen(false);
@@ -439,7 +451,7 @@ function App() {
       await api.patch(`/tickets/${resolveFormData.id}/resolve`, {
         resolution_type_id: parseInt(resolveFormData.resolution_type_id),
         resolution_notes: resolveFormData.resolution_notes,
-        staff_id: 1
+        staff_id: currentUserId
       });
       setIsResolveModalOpen(false);
       refreshTickets();
@@ -452,7 +464,7 @@ function App() {
   const handleReopenTicket = async (ticketId) => {
     try {
       const inProgressId = statuses.find(s => s.name.toUpperCase() === 'IN PROGRESS')?.id || 2;
-      await api.patch(`/tickets/${ticketId}`, { status_id: inProgressId, staff_id: 1 });
+      await api.patch(`/tickets/${ticketId}`, { status_id: inProgressId, staff_id: currentUserId });
       refreshTickets();
       refreshTicketHistoryIfExpanded(ticketId);
     } catch (err) {
@@ -463,7 +475,7 @@ function App() {
   const handleClaimOperator = async (ticketId) => {
     try {
       const inProgressId = statuses.find(s => s.name.toUpperCase() === 'IN PROGRESS')?.id || 2;
-      await api.patch(`/tickets/${ticketId}`, { operator_id: 1, status_id: inProgressId, staff_id: 1 });
+      await api.patch(`/tickets/${ticketId}`, { operator_id: currentUserId, status_id: inProgressId, staff_id: currentUserId });
       refreshTickets();
       refreshTicketHistoryIfExpanded(ticketId);
     } catch (err) {
@@ -472,8 +484,9 @@ function App() {
   };
 
   const handleDropOperator = async (ticketId) => {
+    if (!window.confirm("Are you sure you want to drop this ticket?")) return;
     try {
-      await api.patch(`/tickets/${ticketId}`, { operator_id: null, staff_id: 1 });
+      await api.patch(`/tickets/${ticketId}`, { operator_id: null, staff_id: currentUserId });
       refreshTickets();
       refreshTicketHistoryIfExpanded(ticketId);
     } catch (err) {
@@ -487,7 +500,11 @@ function App() {
     if (priorityFilter && t.priority?.code !== priorityFilter) return false;
     if (statusFilter && t.status?.name !== statusFilter) return false;
     if (dateFrom && new Date(t.created_at) < new Date(dateFrom)) return false;
-    if (dateTo && new Date(t.created_at) > new Date(dateTo)) return false;
+    if (dateTo) {
+      const endOfDay = new Date(dateTo);
+      endOfDay.setHours(23, 59, 59, 999);
+      if (new Date(t.created_at) > endOfDay) return false;
+    }
     if (unassignedFilter && t.operator) return false;
     return true;
   });
@@ -505,52 +522,64 @@ function App() {
   let generalCompletedTickets = [];
 
   if (role.toUpperCase() === 'OPERATOR') {
-    myTickets = activeTickets.filter(t => t.operator?.id === 1);
-    myCompletedTickets = completedTickets.filter(t => t.operator?.id === 1);
-    // General tickets for an operator are only the unassigned ones
+    myTickets = activeTickets.filter(t => t.operator?.id === currentUserId);
+    myCompletedTickets = completedTickets.filter(t => t.operator?.id === currentUserId);
     generalTickets = activeTickets.filter(t => !t.operator);
-    generalCompletedTickets = completedTickets.filter(t => t.operator?.id !== 1);
-  } else { // MANAGER
-    // Manager sees all active tickets in the general pool
+    generalCompletedTickets = completedTickets.filter(t => t.operator?.id !== currentUserId);
+  } else {
     generalTickets = activeTickets;
     generalCompletedTickets = completedTickets;
   }
 
-  // Separate urgent and regular tickets correctly without redeclaration
   const urgentTickets = generalTickets.filter(t => t.priority?.code === 'URGENT' || t.priority?.code === 'HIGH');
   const regularTickets = generalTickets.filter(t => t.priority?.code !== 'URGENT' && t.priority?.code !== 'HIGH');
 
   const renderTicketCard = (t) => {
-    const priorityClass = (t.priority?.code === 'HIGH' || t.priority?.code === 'URGENT') ? 'high-priority' : 'low-priority';
-    const currentStatusDisplay = t.status?.name || 'Unknown';
+    let borderColor = '#10b981';
+    if (t.priority?.code === 'URGENT') borderColor = '#ef4444';
+    else if (t.priority?.code === 'HIGH') borderColor = '#f97316';
+    else if (t.priority?.code === 'MEDIUM') borderColor = '#eab308';
+
+    const currentStatusDisplay = t.status?.name || 'OPEN';
     const currentStatus = currentStatusDisplay.toUpperCase();
     const shortTitle = t.title ? (t.title.length > 40 ? t.title.substring(0, 40) + '...' : t.title) : 'Untitled Problem';
 
     return (
-      <div key={t.id} className={`ticket-item ${priorityClass}`}>
+      <div key={t.id} className="ticket-item" style={{ borderLeft: `5px solid ${borderColor}` }}>
         <div className="ticket-header">
           <span className="ticket-title" title={t.title}>{shortTitle}</span>
-          <div className="header-actions">
-            <span className="badge">{currentStatusDisplay}</span>
+          <div className="header-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
 
-            {role.toUpperCase() !== 'MANAGER' && !t.operator && (
+            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === currentUserId) ? (
+              <select
+                value={t.status?.id || ''}
+                onChange={(e) => handleStatusChange(t.id, e.target.value)}
+                style={{ padding: '6px 10px', borderRadius: '4px', border: 'none', fontSize: '0.85em', fontWeight: 'bold', background: '#e2e8f0', color: '#475569', cursor: 'pointer', outline: 'none' }}
+              >
+                {statuses.filter(s => s.name.toUpperCase() !== 'RESOLVED' && s.name.toUpperCase() !== 'CLOSED').map(s => <option key={s.id} value={s.id}>{s.name.toUpperCase()}</option>)}
+              </select>
+            ) : (
+              <span className="badge">{currentStatusDisplay}</span>
+            )}
+
+            {role.toUpperCase() !== 'MANAGER' && !t.operator && currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
               <button onClick={() => handleClaimOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#8b5cf6', color: 'white', border: 'none' }}>Claim Operator</button>
             )}
-            {role.toUpperCase() !== 'MANAGER' && t.operator && t.operator.id === 1 && (
-              <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none' }}>Drop Ticket</button>
+            {role.toUpperCase() !== 'MANAGER' && t.operator && t.operator.id === currentUserId && (
+              <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none', whiteSpace: 'nowrap' }}>Drop Ticket</button>
             )}
             {role.toUpperCase() === 'MANAGER' && t.operator && (
-              <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none' }}>Remove Operator</button>
+              <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none', whiteSpace: 'nowrap' }}>Remove Operator</button>
             )}
 
-            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === 1) && (
+            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === currentUserId) && (
               <button onClick={() => openEditModal(t)} className="btn-status" style={{ marginLeft: '10px' }}>Edit</button>
             )}
 
-            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === 1) && currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
+            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === currentUserId) && currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
               <button onClick={() => openResolveModal(t)} className="btn-status" style={{ marginLeft: '5px', background: '#10b981', color: 'white', border: 'none' }}>Resolve</button>
             )}
-            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === 1) && currentStatus === 'RESOLVED' && (
+            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === currentUserId) && currentStatus === 'RESOLVED' && (
               <button onClick={() => handleReopenTicket(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#f5a623', color: 'white', border: 'none' }}>Unresolve</button>
             )}
 
@@ -575,7 +604,6 @@ function App() {
             <h4 style={{ margin: '0 0 15px 0', color: '#1e293b' }}>Comprehensive Information</h4>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '15px', marginBottom: '15px' }}>
-              {/* Classification Block */}
               <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
                 <h5 style={{ margin: '0 0 8px 0', borderBottom: '1px solid #f1f5f9', paddingBottom: '4px', color: '#475569' }}>Classification</h5>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -584,11 +612,10 @@ function App() {
                   <div><strong>Priority:</strong> {t.priority ? t.priority.label : 'None'}</div>
                   <div><strong>Category:</strong> {t.category ? `${t.category.name}` : 'None'}</div>
                   <div><strong>Orig. Language:</strong> {t.original_message_lang ? t.original_message_lang.name : 'None'}</div>
-                  <div><strong>Source:</strong> {t.source === 'TELEGRAM' ? '📱 Telegram Bot' : '💻 Web Dashboard'}</div>
+                  <div><strong>Source:</strong> {t.source === 'TELEGRAM' ? 'Telegram Bot' : 'Web Dashboard'}</div>
                 </div>
               </div>
 
-              {/* Entities Block */}
               <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
                 <h5 style={{ margin: '0 0 8px 0', borderBottom: '1px solid #f1f5f9', paddingBottom: '4px', color: '#475569' }}>Entities Involved</h5>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -599,7 +626,6 @@ function App() {
                 </div>
               </div>
 
-              {/* Timeline & Resolution Block */}
               <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
                 <h5 style={{ margin: '0 0 8px 0', borderBottom: '1px solid #f1f5f9', paddingBottom: '4px', color: '#475569' }}>Timeline & Resolution</h5>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -610,7 +636,6 @@ function App() {
               </div>
             </div>
 
-            {/* Content Blocks */}
             <div style={{ background: '#fff', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0', marginBottom: '10px' }}>
               <h5 style={{ margin: '0 0 8px 0', color: '#475569' }}>Original Message</h5>
               <p style={{ margin: 0 }}>{t.original_message || 'None'}</p>
@@ -622,7 +647,7 @@ function App() {
             </div>
 
             <div style={{ background: '#f0fdf4', padding: '12px', borderRadius: '6px', border: '1px solid #bbf7d0', marginBottom: '10px' }}>
-              <h5 style={{ margin: '0 0 8px 0', color: '#166534' }}>🤖 AI Insight</h5>
+              <h5 style={{ margin: '0 0 8px 0', color: '#166534' }}>AI Insight</h5>
               <p style={{ margin: 0, color: '#15803d' }}>{t.ai_suggestion || 'None'}</p>
             </div>
 
@@ -636,7 +661,6 @@ function App() {
               {t.attachments && t.attachments.length > 0 ? (
                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '10px' }}>
                   {t.attachments.map((a) => {
-                    // Use the secure FastAPI proxy endpoint
                     const apiUrl = import.meta.env.VITE_API_URL || `${window.location.protocol}//${window.location.hostname}:8000`;
                     const s3Url = `${apiUrl}/tickets/attachments/${a.id}/download`;
 
@@ -674,10 +698,9 @@ function App() {
               )}
             </div>
 
-            {/* Prettified History Timeline */}
             <div style={{ marginTop: '20px', borderTop: '1px solid #e2e8f0', paddingTop: '15px' }}>
               <h5 style={{ margin: '0 0 15px 0', color: '#475569', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                📜 Ticket History Timeline
+                Ticket History Timeline
               </h5>
 
               {(!ticketHistories[t.id] || ticketHistories[t.id].length === 0) ? (
@@ -697,20 +720,19 @@ function App() {
                     const eventName = h.event_type?.name || 'EVENT';
                     const payload = h.event_payload || {};
                     let title = eventName;
-                    let color = '#4a90e2'; // Default primary
+                    let color = '#4a90e2';
                     let bg = '#eff6ff';
                     let border = '#bfdbfe';
-                    let icon = '📝';
+                    let icon = '';
                     let description = null;
 
                     if (eventName === 'TICKET_CREATED') {
                       title = 'Ticket Created';
-                      color = '#3b82f6';
-                      bg = '#eff6ff';
-                      border = '#bfdbfe';
-                      icon = '🎫';
+                      color = '#10b981';
+                      bg = '#ecfdf5';
+                      border = '#a7f3d0';
+                      icon = '';
 
-                      // Resolve names safely
                       const catName = categories.find(c => String(c.id) === String(payload.ticket_category_id))?.name || `Category #${payload.ticket_category_id}`;
                       const prioLabel = priorities.find(p => String(p.id) === String(payload.priority_level_id))?.label || `Priority #${payload.priority_level_id}`;
                       const statusName = statuses.find(s => String(s.id) === String(payload.status_id))?.name || `Status #${payload.status_id}`;
@@ -739,17 +761,17 @@ function App() {
                               borderRadius: '4px',
                               color: '#166534'
                             }}>
-                              <strong>🤖 AI Suggestion:</strong> {payload.ai_suggestion}
+                              <strong>AI Suggestion:</strong> {payload.ai_suggestion}
                             </div>
                           )}
                         </div>
                       );
                     } else if (eventName === 'STATUS_CHANGED') {
-                      title = 'Status Changed';
+                      title = 'Status Updated';
                       color = '#f59e0b';
                       bg = '#fffbeb';
-                      border = '#fef3c7';
-                      icon = '🔄';
+                      border = '#fde68a';
+                      icon = '';
 
                       if (payload.old_status_id !== undefined && payload.new_status_id !== undefined) {
                         const oldName = statuses.find(s => String(s.id) === String(payload.old_status_id))?.name || `Status #${payload.old_status_id}`;
@@ -772,7 +794,7 @@ function App() {
                         </div>
                       );
                     } else if (eventName === 'ASSIGNED') {
-                      title = 'Assigned Staff';
+                      title = 'AI Suggestion Generated';
                       color = '#8b5cf6';
                       bg = '#f5f3ff';
                       border = '#ddd6fe';
@@ -803,7 +825,7 @@ function App() {
                       color = '#64748b';
                       bg = '#f8fafc';
                       border = '#e2e8f0';
-                      icon = '📝';
+                      icon = '';
 
                       const updatesList = [];
                       if (payload.updates) {
@@ -856,7 +878,6 @@ function App() {
                         borderRadius: '8px',
                         boxShadow: '0 1px 2px rgba(0,0,0,0.02)'
                       }}>
-                        {/* Timeline Node dot */}
                         <div style={{
                           position: 'absolute',
                           left: '-26px',
@@ -868,22 +889,19 @@ function App() {
                           border: '2px solid #fff'
                         }} />
 
-                        {/* Header */}
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                           <span style={{ fontWeight: '700', color: color, fontSize: '0.9em' }}>
-                            {icon} {title}
+                            {icon && `${icon} `}{title}
                           </span>
                           <span style={{ fontSize: '0.75em', color: '#64748b' }}>
                             {new Date(h.created_at).toLocaleString()}
                           </span>
                         </div>
 
-                        {/* Meta info */}
                         <div style={{ fontSize: '0.75em', color: '#64748b', marginBottom: '6px' }}>
-                          Performed by: <strong>{h.staff?.full_name ? h.staff.full_name : (h.staff_id ? (staffList.find(s => String(s.id) === String(h.staff_id))?.full_name || `Staff #${h.staff_id}`) : 'System / Bot')}</strong>
+                          Performed by: <strong>{h.staff?.full_name ? h.staff.full_name : (h.staff_id ? (staffList.find(s => String(s.id) === String(h.staff_id))?.full_name || `Staff #${h.staff_id}`) : (t.source === 'TELEGRAM' ? 'Telegram Bot' : 'Web Dashboard'))}</strong>
                         </div>
 
-                        {/* Description */}
                         {description}
                       </div>
                     );
@@ -913,13 +931,17 @@ function App() {
                     </div>
                   ) : (
                     <>
-                      <strong style={{ fontSize: '0.85em', color: '#4a90e2' }}>Staff Record:</strong>
+                      <strong style={{ fontSize: '0.85em', color: '#4a90e2' }}>{c.staff?.full_name ? c.staff.full_name : (c.staff_id ? (staffList.find(s => String(s.id) === String(c.staff_id))?.full_name || `Staff #${c.staff_id}`) : 'Unknown')}:</strong>
                       <span style={{ fontSize: '0.9em', marginLeft: '5px' }}>{c.body}</span>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px' }}>
                         <div style={{ fontSize: '0.75em', color: '#999' }}>{new Date(c.created_at).toLocaleString()}</div>
                         <div style={{ display: 'flex', gap: '5px' }}>
-                          <button onClick={() => { setEditingCommentId(c.id); setEditingCommentBody(c.body); }} className="btn-mini" style={{ padding: '2px 5px', fontSize: '0.75rem', background: 'transparent', color: '#4a90e2', border: '1px solid #4a90e2' }}>Edit</button>
-                          <button onClick={() => handleDeleteComment(t.id, c.id)} className="btn-mini" style={{ padding: '2px 5px', fontSize: '0.75rem', background: 'transparent', color: '#d9534f', border: '1px solid #d9534f' }}>Delete</button>
+                          {c.staff_id === currentUserId && (
+                            <>
+                              <button onClick={() => { setEditingCommentId(c.id); setEditingCommentBody(c.body); }} className="btn-mini" style={{ padding: '2px 5px', fontSize: '0.75rem', background: 'transparent', color: '#4a90e2', border: '1px solid #4a90e2' }}>Edit</button>
+                              <button onClick={() => handleDeleteComment(t.id, c.id)} className="btn-mini" style={{ padding: '2px 5px', fontSize: '0.75rem', background: 'transparent', color: '#d9534f', border: '1px solid #d9534f' }}>Delete</button>
+                            </>
+                          )}
                         </div>
                       </div>
                     </>
@@ -952,12 +974,18 @@ function App() {
     <div className="container">
       <header className="app-header">
         <div>
-          <h1>Logistics Admin</h1>
+          <h1>Last Call</h1>
           <p className="subtitle">Role: <strong>{role}</strong></p>
         </div>
-        <div className="role-switcher">
-          <button className={role.toUpperCase() === 'OPERATOR' ? 'active' : ''} onClick={() => setRole('OPERATOR')}>Operator</button>
-          <button className={role.toUpperCase() === 'MANAGER' ? 'active' : ''} onClick={() => setRole('MANAGER')}>Manager</button>
+        <div className="role-switcher" style={{ display: 'flex', gap: '20px', alignItems: 'center' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem', color: '#64748b', background: '#f8fafc', padding: '4px 12px', borderRadius: '20px', border: '1px solid #e2e8f0', whiteSpace: 'nowrap' }}>
+            <span>Logged in as:</span>
+            <select value={currentUserId} onChange={(e) => setCurrentUserId(parseInt(e.target.value))} style={{ padding: '4px 8px', borderRadius: '4px', border: 'none', background: 'transparent', cursor: 'pointer', color: '#475569', fontWeight: '400', outline: 'none' }}>
+              {staffList.filter(s => s.role === role.toUpperCase()).map(s => <option key={s.id} value={s.id}>{s.full_name}</option>)}
+            </select>
+          </div>
+          <button className={role.toUpperCase() === 'OPERATOR' ? 'active' : ''} onClick={() => { setRole('OPERATOR'); const ops = staffList.filter(s => s.role === 'OPERATOR'); if (ops.length > 0) setCurrentUserId(ops[0].id); }}>Operator</button>
+          <button className={role.toUpperCase() === 'MANAGER' ? 'active' : ''} onClick={() => { setRole('MANAGER'); const mgrs = staffList.filter(s => s.role === 'MANAGER'); if (mgrs.length > 0) setCurrentUserId(mgrs[0].id); }}>Manager</button>
         </div>
       </header>
 
@@ -1053,7 +1081,7 @@ function App() {
                 className="btn-status"
                 style={{ background: '#10b981', color: 'white', padding: '10px 20px', border: 'none', fontWeight: 'bold' }}
               >
-                {isUploadingDoc ? 'Uploading...' : 'Upload & Ingest'}
+                {isUploadingDoc ? 'Uploading...' : 'Upload'}
               </button>
             </form>
 
@@ -1068,10 +1096,10 @@ function App() {
                     const docUrl = `${apiUrl}/admin/documents/${doc.id}/download`;
                     return (
                       <div key={doc.id} className="ticket-item" style={{ padding: '15px', border: '1px solid #e2e8f0', margin: 0, borderRadius: '8px', background: '#fff', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', height: '140px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', boxSizing: 'border-box' }}>
-                        <div style={{ overflow: 'hidden' }}>
+                        <div>
                           <div style={{ fontWeight: 'bold', fontSize: '0.9em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             <a href={docUrl} target="_blank" rel="noreferrer" style={{ textDecoration: 'none', color: '#3b82f6' }} title={doc.file_name}>
-                              📄 {doc.file_name}
+                              {doc.file_name}
                             </a>
                           </div>
                           <div style={{ fontSize: '0.8em', color: '#64748b', marginTop: '6px' }}>
@@ -1116,30 +1144,38 @@ function App() {
             <h2>Ticket Queue</h2>
             <button onClick={() => setIsCreateModalOpen(true)} className="btn-status" style={{ background: '#10b981', color: 'white', border: 'none' }}>+ New Ticket</button>
           </div>
-          <input type="text" placeholder="Search License Plate..." className="search-input" onChange={(e) => setSearchTerm(e.target.value)} />
+          <input type="text" placeholder="Search Title, Driver, or License Plate..." className="search-input" onChange={(e) => setSearchTerm(e.target.value)} />
         </div>
 
-        <div className="filters-row">
-          <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
-            <option value="">All Priorities</option>
-            {priorities.map(p => <option key={p.id} value={p.code}>{p.label}</option>)}
-          </select>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="">All Statuses</option>
-            {statuses.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
-          </select>
-          <div><label>From Date:</label><input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} /></div>
-          <div><label>To Date:</label><input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} /></div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+        <div className="filters-row" style={{ display: 'flex', alignItems: 'flex-end', gap: '15px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+            <label style={{ fontSize: '0.85em', color: '#64748b' }}>Priority:</label>
+            <select value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)}>
+              <option value="">All Priorities</option>
+              {priorities.map(p => <option key={p.id} value={p.code}>{p.label}</option>)}
+            </select>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+            <label style={{ fontSize: '0.85em', color: '#64748b' }}>Status:</label>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option value="">All Statuses</option>
+              {statuses.map(s => <option key={s.id} value={s.name}>{s.name}</option>)}
+            </select>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}><label style={{ fontSize: '0.85em', color: '#64748b' }}>From Date:</label><input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} /></div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}><label style={{ fontSize: '0.85em', color: '#64748b' }}>To Date:</label><input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} /></div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', paddingBottom: '8px' }}>
             <input type="checkbox" checked={unassignedFilter} onChange={(e) => setUnassignedFilter(e.target.checked)} />
             Unassigned Only
           </label>
-          <button onClick={() => { setPriorityFilter(''); setStatusFilter(''); setDateFrom(''); setDateTo(''); setSearchTerm(''); setUnassignedFilter(false); }}>Clear Filters</button>
+          <div style={{ paddingBottom: '2px' }}>
+            <button onClick={() => { setPriorityFilter(''); setStatusFilter(''); setDateFrom(''); setDateTo(''); setSearchTerm(''); setUnassignedFilter(false); }}>Clear Filters</button>
+          </div>
         </div>
 
         {role.toUpperCase() === 'OPERATOR' && (myTickets.length > 0 || myCompletedTickets.length > 0) && (
           <div className="my-activity-zone" style={{ marginBottom: '20px' }}>
-            <h3 className="zone-label" style={{ color: '#8b5cf6' }}>🧑‍💻 My Activity</h3>
+            <h3 className="zone-label" style={{ color: '#8b5cf6' }}>My Activity</h3>
             {myTickets.length > 0 && <div className="ticket-list">{myTickets.map(renderTicketCard)}</div>}
 
             {myCompletedTickets.length > 0 && (
@@ -1175,16 +1211,16 @@ function App() {
         )}
 
         <div style={{ display: 'flex', justifyContent: 'center', gap: '15px', marginTop: '30px', marginBottom: '20px' }}>
-          <button 
-            disabled={currentPage === 1} 
+          <button
+            disabled={currentPage === 1}
             onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
             style={{ padding: '8px 16px', background: currentPage === 1 ? '#e2e8f0' : '#3b82f6', color: currentPage === 1 ? '#94a3b8' : 'white', border: 'none', borderRadius: '4px', cursor: currentPage === 1 ? 'not-allowed' : 'pointer' }}
           >
             Previous
           </button>
           <span style={{ display: 'flex', alignItems: 'center', fontWeight: 'bold' }}>Page {currentPage}</span>
-          <button 
-            disabled={currentPage * TICKETS_PER_PAGE >= Math.max(regularTickets.length, generalCompletedTickets.length)} 
+          <button
+            disabled={currentPage * TICKETS_PER_PAGE >= Math.max(regularTickets.length, generalCompletedTickets.length)}
             onClick={() => setCurrentPage(p => p + 1)}
             style={{ padding: '8px 16px', background: currentPage * TICKETS_PER_PAGE >= Math.max(regularTickets.length, generalCompletedTickets.length) ? '#e2e8f0' : '#3b82f6', color: currentPage * TICKETS_PER_PAGE >= Math.max(regularTickets.length, generalCompletedTickets.length) ? '#94a3b8' : 'white', border: 'none', borderRadius: '4px', cursor: currentPage * TICKETS_PER_PAGE >= Math.max(regularTickets.length, generalCompletedTickets.length) ? 'not-allowed' : 'pointer' }}
           >
@@ -1241,9 +1277,9 @@ function App() {
 
               <div style={{ background: '#f0fdf4', padding: '15px', borderRadius: '6px', border: '1px solid #bbf7d0', marginTop: '5px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                  <label style={{ ...labelStyle, margin: 0, color: '#166534' }}>🤖 AI Overview (RAG):</label>
+                  <label style={{ ...labelStyle, margin: 0, color: '#166534' }}>AI Overview:</label>
                   <button type="button" onClick={handleGenerateAI} disabled={isGeneratingAI} style={{ padding: '6px 12px', background: isGeneratingAI ? '#cbd5e1' : '#10b981', color: 'white', border: 'none', borderRadius: '4px', cursor: isGeneratingAI ? 'not-allowed' : 'pointer', fontSize: '0.85em', fontWeight: 'bold' }}>
-                    {isGeneratingAI ? 'Generating...' : '✨ Generate with AI'}
+                    {isGeneratingAI ? 'Generating...' : 'Generate with AI'}
                   </button>
                 </div>
                 <textarea style={{ ...inputStyle, height: '80px', resize: 'vertical', background: '#fff', borderColor: '#bbf7d0' }} value={createFormData.ai_suggestion} onChange={(e) => setCreateFormData({ ...createFormData, ai_suggestion: e.target.value })} placeholder="Click Generate to auto-fill SOP instructions, or type manually..." />
@@ -1288,13 +1324,6 @@ function App() {
                   </select>
                 </div>
                 <div>
-                  <label style={labelStyle}>Resolution Type:</label>
-                  <select style={inputStyle} value={editFormData.resolution_type_id} onChange={(e) => setEditFormData({ ...editFormData, resolution_type_id: e.target.value })}>
-                    <option value="">-- Keep Current --</option>
-                    {resolutionTypes.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-                  </select>
-                </div>
-                <div>
                   <label style={labelStyle}>Status:</label>
                   <select style={inputStyle} value={editFormData.status_id} onChange={(e) => setEditFormData({ ...editFormData, status_id: e.target.value })}>
                     <option value="">-- Keep Current --</option>
@@ -1303,10 +1332,12 @@ function App() {
                 </div>
               </div>
 
-              <div><label style={labelStyle}>Title:</label><input type="text" style={inputStyle} value={editFormData.title} onChange={(e) => setEditFormData({ ...editFormData, title: e.target.value })} /></div>
-              <div><label style={labelStyle}>Description:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.description} onChange={(e) => setEditFormData({ ...editFormData, description: e.target.value })} /></div>
-              <div><label style={labelStyle}>AI Insight Note:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.ai_suggestion} onChange={(e) => setEditFormData({ ...editFormData, ai_suggestion: e.target.value })} /></div>
-              <div><label style={labelStyle}>Resolution Summary:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.resolution_notes} onChange={(e) => setEditFormData({ ...editFormData, resolution_notes: e.target.value })} /></div>
+              <div><label style={labelStyle}>Title:</label><input type="text" style={inputStyle} value={editFormData.title} onChange={(e) => setEditFormData({ ...editFormData, title: e.target.value })} placeholder="Keep Current" /></div>
+              <div><label style={labelStyle}>Description:</label><textarea style={{ ...inputStyle, height: '100px', resize: 'vertical' }} value={editFormData.description} onChange={(e) => setEditFormData({ ...editFormData, description: e.target.value })} placeholder="Keep Current" /></div>
+
+              {editFormData.ai_suggestion !== undefined && editFormData.ai_suggestion !== null && editFormData.ai_suggestion !== '' && (
+                <div><label style={labelStyle}>AI Overview:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical', background: '#f8fafc' }} value={editFormData.ai_suggestion} onChange={(e) => setEditFormData({ ...editFormData, ai_suggestion: e.target.value })} /></div>
+              )}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '15px', paddingTop: '15px', borderTop: '1px solid #f1f5f9' }}>
                 <button type="button" onClick={() => setIsEditModalOpen(false)} style={{ padding: '10px 15px', cursor: 'pointer', border: '1px solid #cbd5e1', background: '#f8fafc', borderRadius: '6px', fontWeight: '500' }}>Cancel</button>

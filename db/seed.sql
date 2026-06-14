@@ -190,12 +190,11 @@ CREATE TABLE IF NOT EXISTS ai.rag_documents (
 -- 8. Initial Mock Data
 INSERT INTO ticketing.ticket_statuses (id, name, description) OVERRIDING SYSTEM VALUE VALUES
 (1, 'Created', 'Newly created ticket'),
-(2, 'In progress', 'Triage in progress'),
-(3, 'Resolved', 'Issue fixed, awaiting confirmation'),
-(4, 'Closed', 'Issue finalized and archived'),
-(5, 'Pending Info', 'Awaiting more information from driver'),
-(6, 'Blocked', 'Issue blocked by external dependencies'),
-(7, 'In Review', 'Supervisor reviewing the issue')
+(2, 'Pending Info', 'Awaiting more information from driver'),
+(3, 'In progress', 'Triage in progress'),
+(4, 'Blocked', 'Issue blocked by external dependencies'),
+(5, 'In Review', 'Supervisor reviewing the issue'),
+(6, 'Resolved', 'Issue finalized and archived')
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW();
 
 INSERT INTO ticketing.priority_levels (id, code, label, sort_order) OVERRIDING SYSTEM VALUE VALUES
@@ -222,7 +221,10 @@ ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.desc
 INSERT INTO ticketing.resolution_types (id, name, description) OVERRIDING SYSTEM VALUE VALUES
 (1, 'Fixed', 'The problem was repaired'),
 (2, 'Replaced', 'Faulty part was replaced'),
-(3, 'False Alarm', 'No issue found')
+(3, 'False Alarm', 'No issue found'),
+(4, 'Workaround Provided', 'A temporary solution was provided'),
+(5, 'Driver Error', 'Issue resolved by explaining correct procedure to driver'),
+(6, 'Cancelled', 'The ticket was cancelled')
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW();
 
 INSERT INTO ticketing.history_event_types (id, name, description) OVERRIDING SYSTEM VALUE VALUES
@@ -240,9 +242,9 @@ INSERT INTO ai.document_categories (id, name, description) OVERRIDING SYSTEM VAL
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW();
 
 INSERT INTO ticketing.vehicles (id, license_plate, make_model) OVERRIDING SYSTEM VALUE VALUES
-(1, 'T-100-BB', 'MAN TGX'),
-(2, 'T-200-CC', 'Mercedes Actros'),
-(3, 'T-300-DD', 'Scania R500')
+(1, 'ABC 123', 'MAN TGX'),
+(2, 'DEF 456', 'Mercedes Actros'),
+(3, 'GHI 789', 'Scania R500')
 ON CONFLICT (id) DO UPDATE SET license_plate = EXCLUDED.license_plate, make_model = EXCLUDED.make_model, updated_at = NOW();
 
 INSERT INTO ticketing.staff (id, role) OVERRIDING SYSTEM VALUE VALUES
@@ -252,9 +254,9 @@ INSERT INTO ticketing.staff (id, role) OVERRIDING SYSTEM VALUE VALUES
 ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role, updated_at = NOW();
 
 INSERT INTO vault.staff_pii (staff_id, username, hashed_password, full_name) VALUES
-(1, 'admin', 'pbkdf2:sha256:260000$mock_hash_1', 'Jonas Kazlauskas'),
-(2, 'sara_op', 'pbkdf2:sha256:260000$mock_hash_2', 'Sara Operator'),
-(3, 'mike_op', 'pbkdf2:sha256:260000$mock_hash_3', 'Mike Dispatcher')
+(1, 'emily_mgr', 'pbkdf2:sha256:260000$mock_hash_1', 'Emily Richardson'),
+(2, 'james_op', 'pbkdf2:sha256:260000$mock_hash_2', 'James Thompson'),
+(3, 'david_op', 'pbkdf2:sha256:260000$mock_hash_3', 'David Cooper')
 ON CONFLICT (staff_id) DO UPDATE SET username = EXCLUDED.username, hashed_password = EXCLUDED.hashed_password, full_name = EXCLUDED.full_name, updated_at = NOW();
 
 INSERT INTO ticketing.drivers (id, telegram_chat_id) OVERRIDING SYSTEM VALUE VALUES
@@ -268,7 +270,7 @@ INSERT INTO vault.drivers_pii (driver_id, full_name, phone_number) VALUES
 ON CONFLICT (driver_id) DO UPDATE SET full_name = EXCLUDED.full_name, phone_number = EXCLUDED.phone_number, updated_at = NOW();
 
 INSERT INTO ticketing.tickets (id, vehicle_id, driver_id, operator_id, ticket_category_id, priority_level_id, status_id, original_message_lang_id, title, description, original_message) OVERRIDING SYSTEM VALUE VALUES
-(1, 1, 1, 2, 1, 4, 2, 1, 'Engine overheating', 'Engine overheating on highway M1', 'Engine overheating on highway M1'),
+(1, 1, 1, 2, 1, 4, 3, 1, 'Engine overheating', 'Engine overheating on highway M1', 'Engine overheating on highway M1'),
 (2, 2, 2, NULL, 2, 2, 1, 4, 'Problema su dokumentais', 'Problema su dokumentais pasienyje', 'Problema su dokumentais pasienyje')
 ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description, original_message = EXCLUDED.original_message;
 
