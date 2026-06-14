@@ -39,6 +39,7 @@ class HistorySchema(BaseModel):
     event_type_id: int
     created_at: datetime
     staff_id: Optional[int] = None
+    staff: Optional[StaffRead] = None
     event_type: Optional[HistoryEventTypeNested] = None
     event_payload: Optional[dict] = None
     model_config = ConfigDict(from_attributes=True)
@@ -62,9 +63,20 @@ class TicketCreate(BaseModel):
     priority_level_id: int
     status_id: int
     original_message_lang_id: int
+    title: str
+    description: str
     original_message: str
     # Reverted back: holds the AI RAG instructions during automated system creation
     ai_suggestion: Optional[str] = None  
+
+class AISuggestionRequest(BaseModel):
+    title: str
+    description: str
+    ticket_category_id: int
+    priority_level_id: int
+
+class AISuggestionResponse(BaseModel):
+    ai_suggestion: str
 
 
 class TicketStatusUpdate(BaseModel):
@@ -74,16 +86,17 @@ class TicketStatusUpdate(BaseModel):
 
 class TicketUpdate(BaseModel):
     staff_id: int
+    title: Optional[str] = None
+    description: Optional[str] = None
+    status_id: Optional[int] = None
+    operator_id: Optional[int] = None
     ticket_category_id: Optional[int] = None
     priority_level_id: Optional[int] = None
     resolution_type_id: Optional[int] = None
-    description_translated: Optional[str] = None
     ai_suggestion: Optional[str] = None  # Receives manual supervisor tweaks smoothly
     resolution_notes: Optional[str] = None
 
 
-class TicketAssignment(BaseModel):
-    assignee_id: int
 
 
 class TicketResolve(BaseModel):
@@ -141,12 +154,12 @@ class Ticket(BaseModel):
     created_at: datetime
     updated_at: datetime
     operator_id: Optional[int] = None
-    assignee_id: Optional[int] = None
     resolution_type_id: Optional[int] = None
-    description_translated: Optional[str] = None
     ai_suggestion: Optional[str] = None
     resolution_notes: Optional[str] = None
-    title: Optional[str] = None
+    source: str
+    title: str
+    description: str
     priority: Optional[PriorityLevel] = None
     status: Optional[TicketStatus] = None
     category: Optional[TicketCategory] = None
@@ -154,7 +167,6 @@ class Ticket(BaseModel):
     vehicle: Optional[VehicleNested] = None
     driver: Optional[DriverNested] = None
     operator: Optional[StaffRead] = None
-    assignee: Optional[StaffRead] = None
     resolution_type: Optional[ResolutionTypeNested] = None
     comments: Optional[List[CommentSchema]] = []
     attachments: Optional[List[AttachmentSchema]] = []

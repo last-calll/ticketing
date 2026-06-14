@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, Text, DateTime, ForeignKey, Boolean
+from sqlalchemy import Column, Integer, Text, DateTime, ForeignKey, Boolean, String
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from src.database import Base
@@ -12,7 +12,6 @@ class Ticket(Base):
     vehicle_id = Column(Integer, ForeignKey("ticketing.vehicles.id"), nullable=False)
     driver_id = Column(Integer, ForeignKey("ticketing.drivers.id"), nullable=False)
     operator_id = Column(Integer, ForeignKey("ticketing.staff.id"), nullable=True)
-    assignee_id = Column(Integer, ForeignKey("ticketing.staff.id"), nullable=True)
     ticket_category_id = Column(
         Integer, ForeignKey("ticketing.ticket_categories.id"), nullable=False
     )
@@ -30,12 +29,14 @@ class Ticket(Base):
     )
 
     original_message = Column(Text, nullable=False)
-    description_translated = Column(Text, nullable=True)
+    title = Column(Text, nullable=False)
+    description = Column(Text, nullable=False)
     
     # Kept intact: Houses all RAG SOP instructions 
     ai_suggestion = Column(Text, nullable=True)
     
     resolution_notes = Column(Text, nullable=True)
+    source = Column(String(50), nullable=False, default="WEB")
 
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), default=datetime.utcnow)
@@ -49,7 +50,6 @@ class Ticket(Base):
     vehicle = relationship("Vehicle")
     driver = relationship("Driver")
     operator = relationship("Staff", foreign_keys=[operator_id])
-    assignee = relationship("Staff", foreign_keys=[assignee_id])
     ticket_category = relationship("TicketCategory", back_populates="tickets")
     priority_level = relationship("PriorityLevel")
     status = relationship("TicketStatus")

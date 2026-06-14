@@ -131,6 +131,18 @@ def get_category_buttons() -> list:
         return buttons
 
 
+def get_vehicle_buttons() -> list:
+    from aiogram.types import KeyboardButton
+    with SessionLocal() as db:
+        vehicles = db.query(Vehicle).filter(Vehicle.is_active.is_(True)).order_by(Vehicle.id.asc()).all()
+        if not vehicles:
+            return [[KeyboardButton(text="No vehicles available")]]
+        buttons = []
+        for vehicle in vehicles:
+            buttons.append([KeyboardButton(text=vehicle.license_plate)])
+        return buttons
+
+
 def get_ai_lookup_data() -> dict:
     with SessionLocal() as db:
         categories = db.query(TicketCategory).order_by(TicketCategory.id.asc()).all()
@@ -149,19 +161,20 @@ def get_ai_lookup_data() -> dict:
 
 
 def find_vehicle_id(text: str, db: Optional[Session] = None) -> Optional[int]:
-    normalized = text.strip().lower()
+    normalized = text.strip()
     if not normalized:
         return None
 
     def query_vehicle(session: Session) -> Optional[Vehicle]:
+        from sqlalchemy import func
         if normalized.isdigit():
             vehicle = session.query(Vehicle).filter(Vehicle.id == int(normalized)).first()
             if vehicle:
                 return vehicle
-        vehicle = session.query(Vehicle).filter(Vehicle.license_plate.ilike(normalized)).first()
+        vehicle = session.query(Vehicle).filter(func.upper(Vehicle.license_plate) == normalized.upper()).first()
         if vehicle:
             return vehicle
-        return session.query(Vehicle).filter(Vehicle.license_plate.ilike(f"%{normalized}%") ).first()
+        return session.query(Vehicle).filter(func.upper(Vehicle.license_plate).like(f"%{normalized.upper()}%")).first()
 
     if db is not None:
         vehicle = query_vehicle(db)
@@ -172,20 +185,32 @@ def find_vehicle_id(text: str, db: Optional[Session] = None) -> Optional[int]:
     return vehicle.id if vehicle else None
 
 
+def find_vehicle_by_id(vehicle_id: int, db: Optional[Session] = None) -> Optional[Vehicle]:
+    def query(session: Session) -> Optional[Vehicle]:
+        return session.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
+    
+    if db is not None:
+        return query(db)
+    else:
+        with SessionLocal() as session:
+            return query(session)
+
+
 def find_category_id(text: str, db: Optional[Session] = None) -> Optional[int]:
-    normalized = text.strip().lower()
+    normalized = text.strip()
     if not normalized:
         return None
 
     def query_category(session: Session) -> Optional[TicketCategory]:
+        from sqlalchemy import func
         if normalized.isdigit():
             category = session.query(TicketCategory).filter(TicketCategory.id == int(normalized)).first()
             if category:
                 return category
-        category = session.query(TicketCategory).filter(TicketCategory.name.ilike(normalized)).first()
+        category = session.query(TicketCategory).filter(func.upper(TicketCategory.name) == normalized.upper()).first()
         if category:
             return category
-        return session.query(TicketCategory).filter(TicketCategory.name.ilike(f"%{normalized}%")).first()
+        return session.query(TicketCategory).filter(func.upper(TicketCategory.name).like(f"%{normalized.upper()}%")).first()
 
     if db is not None:
         category = query_category(db)
@@ -203,12 +228,11 @@ def create_ticket_for_telegram(
     vehicle_id: Optional[int] = None,
     ticket_category_id: Optional[int] = None,
     priority_level_id: Optional[int] = None,
-    ai_suggestion: Optional[str] = None,  # Reverted parameter name
+    ai_suggestion: Optional[str] = None,
+    original_message: Optional[str] = None,
 ) -> dict:
     if not title or not description:
         raise ValueError("Title and description are required to create a ticket")
-
-    original_message = f"Title: {title.strip()}\nDescription: {description.strip()}"
 
     with SessionLocal() as db:
         driver = get_or_create_driver(chat_id=telegram_chat_id, db=db)
@@ -224,12 +248,14 @@ def create_ticket_for_telegram(
             ticket_category_id=ticket_category_id,
             priority_level_id=priority_level_id or get_default_priority_id(db),
             status_id=get_default_status_id(db),
-            original_message_lang_id=get_language_id(db, original_message),
-            original_message=original_message,
+            original_message_lang_id=get_language_id(db, description),
+            title=title.strip(),
+            description=description.strip(),
+            original_message=original_message.strip() if original_message else description.strip(),
             ai_suggestion=ai_suggestion,  # Passed seamlessly into schema validation
         )
 
-        new_ticket = Ticket(**ticket_payload.model_dump())
+        new_ticket = Ticket(**ticket_payload.model_dump(), source="TELEGRAM")
 
         db.add(new_ticket)
         db.flush()
@@ -241,13 +267,13 @@ def create_ticket_for_telegram(
             staff_id=None,
             event_type_id=event_type_id,
             event_payload={
-                "event": "ticket_created",
                 "vehicle_id": new_ticket.vehicle_id,
                 "driver_id": new_ticket.driver_id,
                 "ticket_category_id": new_ticket.ticket_category_id,
                 "priority_level_id": new_ticket.priority_level_id,
                 "status_id": new_ticket.status_id,
-                "ai_suggestion": ai_suggestion,  # Logs unified key inside JSONB history tracking
+                "ai_suggestion": new_ticket.ai_suggestion,
+                "source": new_ticket.source,
             },
         )
         db.add(history)
@@ -271,18 +297,6 @@ def add_ticket_attachments(ticket_id: int, driver_id: int, attachments: list[dic
                 file_type=att["file_type"]
             )
             db.add(new_att)
-        
-        event_type_id = get_history_event_type_id(db)
-        history = TicketHistory(
-            ticket_id=ticket_id,
-            staff_id=None,
-            event_type_id=event_type_id,
-            event_payload={
-                "event": "attachments_added",
-                "count": len(attachments)
-            }
-        )
-        db.add(history)
         db.commit()
 
 

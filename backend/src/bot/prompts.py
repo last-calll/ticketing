@@ -52,7 +52,8 @@ PRIORITIES:
 Return ONLY a JSON object with exactly these fields:
 - ticket_category_id (int)
 - priority_level_id (int)
-- title (string)
+- title (string) - A clear, summarized title of the issue translated to English if necessary.
+- description (string) - A clear, detailed summary of the issue translated to English if necessary. Do not mention anything not stated by the driver.
 
 Do not include any additional text, explanation, or markdown formatting around the JSON object.
 """

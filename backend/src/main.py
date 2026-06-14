@@ -5,7 +5,9 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import func, text, or_, and_
 from typing import List, Optional
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import asyncio
+import random
 
 from src.database import engine, get_db, SessionLocal
 from src.models import (
@@ -29,7 +31,6 @@ from src.schemas import (
     TicketUpdate,
     TicketStatusUpdate,
     TicketResolve,
-    TicketAssignment,
     Ticket as TicketSchema,
     DriverCreate,
     AnalyticsSummary,
@@ -38,9 +39,12 @@ from src.schemas import (
     CommentUpdate,
     HistorySchema,
     DriverNested,
+    VehicleNested,
     StaffRead,
     RAGUploadResponse,
     RAGDocumentResponse,
+    AISuggestionRequest,
+    AISuggestionResponse,
 )
 from src.s3_utils import upload_file_to_s3, get_s3_client, AWS_S3_BUCKET
 from dotenv import load_dotenv
@@ -90,6 +94,51 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+AUTO_ASSIGN_TIMEOUT_MINUTES = 30
+
+async def auto_assign_tickets():
+    while True:
+        try:
+            await asyncio.sleep(60)
+            with SessionLocal() as db:
+                timeout_threshold = datetime.now(timezone.utc) - timedelta(minutes=AUTO_ASSIGN_TIMEOUT_MINUTES)
+                
+                # check uppercase instead
+                active_status_names = ['CREATED', 'PENDING INFO', 'IN PROGRESS']
+                active_status_ids = [s.id for s in db.query(TicketStatusModel).filter(func.upper(TicketStatusModel.name).in_(active_status_names)).all()]
+                
+                unclaimed_tickets = db.query(Ticket).filter(
+                    Ticket.operator_id.is_(None),
+                    Ticket.status_id.in_(active_status_ids),
+                    Ticket.created_at < timeout_threshold
+                ).all()
+                
+                if unclaimed_tickets:
+                    operators = db.query(Staff).filter(Staff.role == 'OPERATOR').all()
+                    if operators:
+                        assigned_event_id = get_event_type_id(db, 'ASSIGNED')
+                        for ticket in unclaimed_tickets:
+                            chosen_op = random.choice(operators)
+                            ticket.operator_id = chosen_op.id
+                            
+                            history = TicketHistory(
+                                ticket_id=ticket.id,
+                                staff_id=None,
+                                event_type_id=assigned_event_id,
+                                event_payload=json.dumps({
+                                    "operator_id": chosen_op.id,
+                                    "ai_suggestion": f"Auto-assigned to {chosen_op.pii.full_name if chosen_op.pii else 'an operator'} after 15 minutes of inactivity."
+                                })
+                            )
+                            db.add(history)
+                        db.commit()
+        except Exception as e:
+            print(f"Auto-assign task error: {e}")
+
+@app.on_event("startup")
+async def startup_event():
+    asyncio.create_task(auto_assign_tickets())
+
 TICKET_LOAD_OPTIONS = (
     joinedload(Ticket.priority_level),
     joinedload(Ticket.status),
@@ -97,7 +146,6 @@ TICKET_LOAD_OPTIONS = (
     joinedload(Ticket.vehicle),
     joinedload(Ticket.driver).joinedload(Driver.pii),
     joinedload(Ticket.operator).joinedload(Staff.pii),
-    joinedload(Ticket.assignee).joinedload(Staff.pii),
     joinedload(Ticket.resolution_type),
     joinedload(Ticket.original_message_lang),
     selectinload(Ticket.comments),
@@ -143,19 +191,8 @@ def _prepare_ticket_response(ticket: Ticket) -> dict:
             full_name=ticket.operator.pii.full_name if ticket.operator.pii else None,
         )
 
-    if ticket.assignee:
-        data["assignee"] = StaffRead(
-            id=ticket.assignee.id,
-            role=ticket.assignee.role.value
-            if hasattr(ticket.assignee.role, "value")
-            else ticket.assignee.role,
-            full_name=ticket.assignee.pii.full_name if ticket.assignee.pii else None,
-        )
 
-    # Parse title/description logic for display if needed
-    if not data.get("title") and ticket.original_message:
-        raw_title_line = ticket.original_message.split("\n")[0]
-        data["title"] = raw_title_line.replace("Title: ", "", 1).strip()
+    # We no longer parse title/description manually as they are separate columns
 
     if hasattr(ticket, "comments"):
         data["comments"] = [
@@ -225,10 +262,25 @@ def list_resolution_types(db: Session = Depends(get_db)):
     return db.query(ResolutionType).all()
 
 
+@app.get("/vehicles", response_model=List[VehicleNested])
+def list_vehicles(db: Session = Depends(get_db)):
+    return db.query(Vehicle).all()
+
+
+@app.get("/drivers", response_model=List[DriverNested])
+def list_drivers(db: Session = Depends(get_db)):
+    return db.query(Driver).options(joinedload(Driver.pii)).all()
+
+
+@app.get("/staff", response_model=List[StaffRead])
+def list_staff(db: Session = Depends(get_db)):
+    return db.query(Staff).options(joinedload(Staff.pii)).all()
+
+
 @app.get("/tickets", response_model=List[TicketSchema])
 def list_tickets(
     unassigned: bool = False,
-    assignee_id: Optional[int] = None,
+    operator_id: Optional[int] = None,
     status_id: Optional[int] = None,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
@@ -241,9 +293,9 @@ def list_tickets(
     )
 
     if unassigned:
-        query = query.filter(Ticket.assignee_id.is_(None))
-    elif assignee_id:
-        query = query.filter(Ticket.assignee_id == assignee_id)
+        query = query.filter(Ticket.operator_id.is_(None))
+    elif operator_id:
+        query = query.filter(Ticket.operator_id == operator_id)
 
     if status_id:
         query = query.filter(Ticket.status_id == status_id)
@@ -255,6 +307,29 @@ def list_tickets(
         result.append(_prepare_ticket_response(ticket))
 
     return result
+@app.post("/tickets/ai-suggestion", response_model=AISuggestionResponse)
+async def generate_ai_suggestion(req: AISuggestionRequest):
+    from src.bot.ai_service import AIService
+    from src.bot.prompts import ISSUE_RAG_SOLUTION_PROMPT
+    from litellm import acompletion
+    import os
+    
+    ai = AIService()
+    context_guidelines = await ai.rag.retrieve_context(query=req.description, top_k=2)
+    prompt = ISSUE_RAG_SOLUTION_PROMPT.format(
+        context=context_guidelines,
+        text=req.description,
+        category_id=req.ticket_category_id,
+        priority_id=req.priority_level_id,
+        title=req.title,
+    )
+    response = await acompletion(
+        model=ai.rag_model,
+        messages=[{"role": "user", "content": prompt}],
+        api_key=os.getenv("LLM_API_KEY"),
+    )
+    ai_suggestion = response.choices[0].message.content.strip()
+    return AISuggestionResponse(ai_suggestion=ai_suggestion)
 
 
 @app.post("/tickets", response_model=TicketSchema, status_code=status.HTTP_201_CREATED)
@@ -267,7 +342,11 @@ def create_ticket(data: TicketCreate, db: Session = Depends(get_db)):
             priority_level_id=data.priority_level_id,
             status_id=data.status_id,
             original_message_lang_id=data.original_message_lang_id,
+            title=data.title,
+            description=data.description,
             original_message=data.original_message,
+            ai_suggestion=data.ai_suggestion,
+            source="WEB",
         )
         db.add(new_ticket)
         db.flush()
@@ -275,7 +354,15 @@ def create_ticket(data: TicketCreate, db: Session = Depends(get_db)):
         history = TicketHistory(
             ticket_id=new_ticket.id,
             event_type_id=get_event_type_id(db, "TICKET_CREATED"),
-            event_payload={"info": "Initial report from system"},
+            event_payload={
+                "vehicle_id": new_ticket.vehicle_id,
+                "driver_id": new_ticket.driver_id,
+                "ticket_category_id": new_ticket.ticket_category_id,
+                "priority_level_id": new_ticket.priority_level_id,
+                "status_id": new_ticket.status_id,
+                "ai_suggestion": new_ticket.ai_suggestion,
+                "source": new_ticket.source,
+            },
         )
         db.add(history)
         db.commit()
@@ -323,16 +410,22 @@ def update_ticket(ticket_id: int, data: TicketUpdate, db: Session = Depends(get_
         )
 
     update_data = data.model_dump(exclude_unset=True, exclude={"staff_id"})
+    updates = {}
     for key, value in update_data.items():
-        setattr(ticket, key, value)
+        old_val = getattr(ticket, key)
+        if old_val != value:
+            updates[key] = {"old": old_val, "new": value}
+            setattr(ticket, key, value)
 
-    history = TicketHistory(
-        ticket_id=ticket.id,
-        staff_id=data.staff_id,
-        event_type_id=get_event_type_id(db, "STATUS_CHANGED"),
-        event_payload={"action": "UPDATED", "updates": update_data},
-    )
-    db.add(history)
+    if updates:
+        history = TicketHistory(
+            ticket_id=ticket.id,
+            staff_id=data.staff_id,
+            event_type_id=get_event_type_id(db, "TICKET_MODIFIED"),
+            event_payload={"updates": updates},
+        )
+        db.add(history)
+    
     db.commit()
     db.refresh(ticket)
     return _prepare_ticket_response(ticket)
@@ -381,51 +474,7 @@ def update_ticket_status(
     return _prepare_ticket_response(ticket)
 
 
-@app.patch("/tickets/{ticket_id}/assign")
-def assign_ticket(
-    ticket_id: int, data: TicketAssignment, db: Session = Depends(get_db)
-):
-    ticket = (
-        db.query(Ticket)
-        .options(*TICKET_LOAD_OPTIONS)
-        .filter(Ticket.id == ticket_id, Ticket.is_active.is_(True))
-        .first()
-    )
-    if not ticket:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found"
-        )
 
-    staff = (
-        db.query(Staff)
-        .filter(Staff.id == data.assignee_id, Staff.is_active.is_(True))
-        .first()
-    )
-    if not staff:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Staff member not found or inactive",
-        )
-
-    try:
-        old_assignee = ticket.assignee_id
-        ticket.assignee_id = data.assignee_id
-
-        history = TicketHistory(
-            ticket_id=ticket_id,
-            event_type_id=get_event_type_id(db, "ASSIGNED"),
-            event_payload={
-                "old_assignee": old_assignee,
-                "new_assignee": data.assignee_id,
-            },
-        )
-        db.add(history)
-        db.commit()
-        db.refresh(ticket)
-        return _prepare_ticket_response(ticket)
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 @app.patch("/tickets/{ticket_id}/operator", response_model=TicketSchema)
@@ -467,9 +516,9 @@ def update_ticket_operator(
             staff_id=staff_id,
             event_type_id=get_event_type_id(db, "ASSIGNED"),
             event_payload={
-                "action": "OPERATOR_UPDATED",
-                "old_operator": old_operator,
-                "new_operator": operator_id,
+                "field": "operator_id",
+                "old_staff_id": old_operator,
+                "new_staff_id": operator_id,
             },
         )
         db.add(history)
@@ -510,7 +559,6 @@ def resolve_ticket(ticket_id: int, data: TicketResolve, db: Session = Depends(ge
         event_payload={
             "old_status_id": old_status,
             "new_status_id": resolved_status.id,
-            "action": "Resolved",
         },
     )
     db.add(history)
@@ -569,7 +617,10 @@ def get_ticket_history(
 ):
     return (
         db.query(TicketHistory)
-        .options(joinedload(TicketHistory.event_type))
+        .options(
+            joinedload(TicketHistory.event_type),
+            joinedload(TicketHistory.staff).joinedload(Staff.pii)
+        )
         .filter(TicketHistory.ticket_id == ticket_id)
         .order_by(TicketHistory.created_at.desc())
         .offset(skip)
@@ -610,13 +661,15 @@ def add_ticket_comment(
 
     new_comment = Comment(ticket_id=ticket_id, staff_id=data.staff_id, body=data.body)
     db.add(new_comment)
+    db.flush()
 
     history = TicketHistory(
         ticket_id=ticket_id,
         staff_id=data.staff_id,
         event_type_id=get_event_type_id(db, "COMMENT_ADDED"),
         event_payload={
-            "comment": data.body[:50] + ("..." if len(data.body) > 50 else "")
+            "comment_id": new_comment.id,
+            "body": data.body[:50] + ("..." if len(data.body) > 50 else "")
         },
     )
     db.add(history)
@@ -672,6 +725,17 @@ def delete_ticket_comment(
 
     comment.deleted_at = datetime.now(timezone.utc)
     comment.is_active = False
+
+    history = TicketHistory(
+        ticket_id=ticket_id,
+        staff_id=comment.staff_id,
+        event_type_id=get_event_type_id(db, "COMMENT_DELETED"),
+        event_payload={
+            "comment_id": comment_id,
+            "body": comment.body[:50] + ("..." if len(comment.body) > 50 else "")
+        }
+    )
+    db.add(history)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -706,13 +770,6 @@ async def upload_ticket_attachment(
     )
     db.add(attachment)
 
-    history = TicketHistory(
-        ticket_id=ticket_id,
-        staff_id=staff_id,
-        event_type_id=get_event_type_id(db, "STATUS_CHANGED"), # Using a generic valid type for now
-        event_payload={"action": "ATTACHMENT_ADDED", "file_name": original_name}
-    )
-    db.add(history)
     db.commit()
     db.refresh(attachment)
 
