@@ -11,6 +11,8 @@ from .ticket import (
     AttachmentSchema,
     DriverNested,
     VehicleNested,
+    AISuggestionRequest,
+    AISuggestionResponse,
 )
 from .user import DriverCreate, StaffRead
 from .category import Category
@@ -41,4 +43,6 @@ __all__ = [
     "AnalyticsSummary",
     "RAGUploadResponse",
     "RAGDocumentResponse",
+    "AISuggestionRequest",
+    "AISuggestionResponse",
 ]

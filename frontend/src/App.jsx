@@ -49,18 +49,18 @@ function App() {
   const [docCategoryInput, setDocCategoryInput] = useState('');
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
 
-  // Modals Data
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isGeneratingAI, setIsGeneratingAI] = useState(false);
   const [createFormData, setCreateFormData] = useState({
     vehicle_id: '',
     driver_id: '',
     ticket_category_id: '',
     priority_level_id: '',
-    status_id: '',
     original_message_lang_id: '',
     title: '',
     description: '',
-    original_message: ''
+    original_message: '',
+    ai_suggestion: ''
   });
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -333,20 +333,42 @@ function App() {
         driver_id: parseInt(createFormData.driver_id),
         ticket_category_id: parseInt(createFormData.ticket_category_id),
         priority_level_id: parseInt(createFormData.priority_level_id),
-        status_id: parseInt(createFormData.status_id),
+        status_id: statuses.find(s => s.name.toUpperCase() === 'CREATED')?.id,
         original_message_lang_id: parseInt(createFormData.original_message_lang_id),
         title: createFormData.title,
         description: createFormData.description,
-        original_message: createFormData.description
+        original_message: createFormData.description,
+        ai_suggestion: createFormData.ai_suggestion || null
       });
       setIsCreateModalOpen(false);
       setCreateFormData({
         vehicle_id: '', driver_id: '', ticket_category_id: '', priority_level_id: '',
-        status_id: '', original_message_lang_id: '', title: '', description: '', original_message: ''
+        original_message_lang_id: '', title: '', description: '', original_message: '', ai_suggestion: ''
       });
       refreshTickets();
     } catch (err) {
       alert('Failed to create ticket: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
+    }
+  };
+
+  const handleGenerateAI = async () => {
+    if (!createFormData.title || !createFormData.description || !createFormData.ticket_category_id || !createFormData.priority_level_id) {
+      alert("Please fill in Category, Priority, Title, and Description first.");
+      return;
+    }
+    setIsGeneratingAI(true);
+    try {
+      const res = await api.post('/tickets/ai-suggestion', {
+        title: createFormData.title,
+        description: createFormData.description,
+        ticket_category_id: parseInt(createFormData.ticket_category_id),
+        priority_level_id: parseInt(createFormData.priority_level_id)
+      });
+      setCreateFormData(prev => ({ ...prev, ai_suggestion: res.data.ai_suggestion }));
+    } catch (err) {
+      alert('Failed to generate AI suggestion: ' + (err?.response?.data?.detail || err.message));
+    } finally {
+      setIsGeneratingAI(false);
     }
   };
 
@@ -553,7 +575,7 @@ function App() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                   <div><strong>Vehicle:</strong> {t.vehicle ? `${t.vehicle.license_plate} (${t.vehicle.make_model})` : 'None'}</div>
                   <div><strong>Driver:</strong> {t.driver ? t.driver.full_name : 'None'}</div>
-                  <div><strong>Contact:</strong> {t.driver ? `${t.driver.phone_number || 'No Phone'}, TG: ${t.driver.telegram_chat_id}` : 'None'}</div>
+                  <div><strong>Contact:</strong> {t.driver ? `${t.driver.phone_number || 'No Phone'}` : 'None'}</div>
                   <div><strong>Operator:</strong> {t.operator ? t.operator.full_name : 'Unassigned'}</div>
                 </div>
               </div>
@@ -638,7 +660,7 @@ function App() {
               <h5 style={{ margin: '0 0 15px 0', color: '#475569', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 📜 Ticket History Timeline
               </h5>
-              
+
               {(!ticketHistories[t.id] || ticketHistories[t.id].length === 0) ? (
                 <div style={{ color: '#64748b', fontStyle: 'italic', fontSize: '0.9em' }}>No history records yet.</div>
               ) : (
@@ -668,20 +690,20 @@ function App() {
                       bg = '#eff6ff';
                       border = '#bfdbfe';
                       icon = '🎫';
-                      
+
                       // Resolve names safely
                       const catName = categories.find(c => String(c.id) === String(payload.ticket_category_id))?.name || `Category #${payload.ticket_category_id}`;
                       const prioLabel = priorities.find(p => String(p.id) === String(payload.priority_level_id))?.label || `Priority #${payload.priority_level_id}`;
                       const statusName = statuses.find(s => String(s.id) === String(payload.status_id))?.name || `Status #${payload.status_id}`;
-                      
+
                       const vehicleObj = vehicles.find(v => String(v.id) === String(payload.vehicle_id));
                       const vehicleName = vehicleObj
                         ? `${vehicleObj.license_plate} (${vehicleObj.make_model})`
                         : `Vehicle #${payload.vehicle_id}`;
-                      
+
                       const driverObj = drivers.find(d => String(d.id) === String(payload.driver_id));
                       const driverName = driverObj?.full_name || `Driver #${payload.driver_id}`;
-                      
+
                       description = (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '6px', fontSize: '0.85em' }}>
                           <div><strong>Vehicle:</strong> {vehicleName}</div>
@@ -709,7 +731,7 @@ function App() {
                       bg = '#fffbeb';
                       border = '#fef3c7';
                       icon = '🔄';
- 
+
                       if (payload.old_status_id !== undefined && payload.new_status_id !== undefined) {
                         const oldName = statuses.find(s => String(s.id) === String(payload.old_status_id))?.name || `Status #${payload.old_status_id}`;
                         const newName = statuses.find(s => String(s.id) === String(payload.new_status_id))?.name || `Status #${payload.new_status_id}`;
@@ -736,11 +758,11 @@ function App() {
                       bg = '#f5f3ff';
                       border = '#ddd6fe';
                       icon = '👥';
- 
+
                       const fieldName = 'Operator';
                       const oldStaffName = payload.old_staff_id ? (staffList.find(s => String(s.id) === String(payload.old_staff_id))?.full_name || `Staff #${payload.old_staff_id}`) : 'Unassigned';
                       const newStaffName = payload.new_staff_id ? (staffList.find(s => String(s.id) === String(payload.new_staff_id))?.full_name || `Staff #${payload.new_staff_id}`) : 'Unassigned';
-                      
+
                       description = (
                         <div style={{ fontSize: '0.85em', marginTop: '4px' }}>
                           {fieldName} changed from <strong>{oldStaffName}</strong> to <strong>{newStaffName}</strong>.
@@ -763,7 +785,7 @@ function App() {
                       bg = '#f8fafc';
                       border = '#e2e8f0';
                       icon = '📝';
- 
+
                       const updatesList = [];
                       if (payload.updates) {
                         Object.entries(payload.updates).forEach(([key, val]) => {
@@ -826,7 +848,7 @@ function App() {
                           background: color,
                           border: '2px solid #fff'
                         }} />
-                        
+
                         {/* Header */}
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                           <span style={{ fontWeight: '700', color: color, fontSize: '0.9em' }}>
@@ -836,7 +858,7 @@ function App() {
                             {new Date(h.created_at).toLocaleString()}
                           </span>
                         </div>
-                        
+
                         {/* Meta info */}
                         <div style={{ fontSize: '0.75em', color: '#64748b', marginBottom: '6px' }}>
                           Performed by: <strong>{h.staff?.full_name ? h.staff.full_name : (h.staff_id ? (staffList.find(s => String(s.id) === String(h.staff_id))?.full_name || `Staff #${h.staff_id}`) : 'System / Bot')}</strong>
@@ -979,7 +1001,7 @@ function App() {
 
           <div className="card" style={{ marginTop: '30px', padding: '25px', background: '#fff', borderRadius: '10px', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)' }}>
             <h2 style={{ margin: '0 0 20px 0', color: '#1e293b' }}>SOP Documents Manager</h2>
-            
+
             <form onSubmit={handleDocUpload} style={{ display: 'flex', gap: '15px', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '25px', paddingBottom: '20px', borderBottom: '1px solid #e2e8f0' }}>
               <div style={{ flex: '1', minWidth: '200px' }}>
                 <label style={labelStyle}>SOP Document (PDF):</label>
@@ -1137,8 +1159,20 @@ function App() {
             <h2 style={{ margin: '0 0 5px 0', borderBottom: '2px solid #f1f5f9', paddingBottom: '15px' }}>Create New Ticket</h2>
             <form onSubmit={handleCreateSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px' }}>
-                <div><label style={labelStyle}>Vehicle ID:</label><input type="number" required style={inputStyle} value={createFormData.vehicle_id} onChange={(e) => setCreateFormData({ ...createFormData, vehicle_id: e.target.value })} /></div>
-                <div><label style={labelStyle}>Driver ID:</label><input type="number" required style={inputStyle} value={createFormData.driver_id} onChange={(e) => setCreateFormData({ ...createFormData, driver_id: e.target.value })} /></div>
+                <div>
+                  <label style={labelStyle}>Vehicle:</label>
+                  <select required style={inputStyle} value={createFormData.vehicle_id} onChange={(e) => setCreateFormData({ ...createFormData, vehicle_id: e.target.value })}>
+                    <option value="">-- Select Vehicle --</option>
+                    {vehicles.map(v => <option key={v.id} value={v.id}>{v.license_plate} ({v.make_model})</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label style={labelStyle}>Driver:</label>
+                  <select required style={inputStyle} value={createFormData.driver_id} onChange={(e) => setCreateFormData({ ...createFormData, driver_id: e.target.value })}>
+                    <option value="">-- Select Driver --</option>
+                    {drivers.map(d => <option key={d.id} value={d.id}>{d.full_name} ({d.phone_number})</option>)}
+                  </select>
+                </div>
                 <div>
                   <label style={labelStyle}>Category:</label>
                   <select required style={inputStyle} value={createFormData.ticket_category_id} onChange={(e) => setCreateFormData({ ...createFormData, ticket_category_id: e.target.value })}>
@@ -1154,13 +1188,6 @@ function App() {
                   </select>
                 </div>
                 <div>
-                  <label style={labelStyle}>Initial Status:</label>
-                  <select required style={inputStyle} value={createFormData.status_id} onChange={(e) => setCreateFormData({ ...createFormData, status_id: e.target.value })}>
-                    <option value="">-- Select Status --</option>
-                    {statuses.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                  </select>
-                </div>
-                <div>
                   <label style={labelStyle}>Language:</label>
                   <select required style={inputStyle} value={createFormData.original_message_lang_id} onChange={(e) => setCreateFormData({ ...createFormData, original_message_lang_id: e.target.value })}>
                     <option value="">-- Select Language --</option>
@@ -1170,6 +1197,16 @@ function App() {
               </div>
               <div><label style={labelStyle}>Title:</label><input type="text" required style={inputStyle} value={createFormData.title} onChange={(e) => setCreateFormData({ ...createFormData, title: e.target.value })} /></div>
               <div><label style={labelStyle}>Description:</label><textarea required style={{ ...inputStyle, height: '100px', resize: 'vertical' }} value={createFormData.description} onChange={(e) => setCreateFormData({ ...createFormData, description: e.target.value })} /></div>
+
+              <div style={{ background: '#f0fdf4', padding: '15px', borderRadius: '6px', border: '1px solid #bbf7d0', marginTop: '5px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                  <label style={{ ...labelStyle, margin: 0, color: '#166534' }}>🤖 AI Overview (RAG):</label>
+                  <button type="button" onClick={handleGenerateAI} disabled={isGeneratingAI} style={{ padding: '6px 12px', background: isGeneratingAI ? '#cbd5e1' : '#10b981', color: 'white', border: 'none', borderRadius: '4px', cursor: isGeneratingAI ? 'not-allowed' : 'pointer', fontSize: '0.85em', fontWeight: 'bold' }}>
+                    {isGeneratingAI ? 'Generating...' : '✨ Generate with AI'}
+                  </button>
+                </div>
+                <textarea style={{ ...inputStyle, height: '80px', resize: 'vertical', background: '#fff', borderColor: '#bbf7d0' }} value={createFormData.ai_suggestion} onChange={(e) => setCreateFormData({ ...createFormData, ai_suggestion: e.target.value })} placeholder="Click Generate to auto-fill SOP instructions, or type manually..." />
+              </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '15px', paddingTop: '15px', borderTop: '1px solid #f1f5f9' }}>
                 <button type="button" onClick={() => setIsCreateModalOpen(false)} style={{ padding: '10px 15px', cursor: 'pointer', border: '1px solid #cbd5e1', background: '#f8fafc', borderRadius: '6px', fontWeight: '500' }}>Cancel</button>

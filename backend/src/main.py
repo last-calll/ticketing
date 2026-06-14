@@ -41,6 +41,8 @@ from src.schemas import (
     StaffRead,
     RAGUploadResponse,
     RAGDocumentResponse,
+    AISuggestionRequest,
+    AISuggestionResponse,
 )
 from src.s3_utils import upload_file_to_s3, get_s3_client, AWS_S3_BUCKET
 from dotenv import load_dotenv
@@ -258,6 +260,29 @@ def list_tickets(
         result.append(_prepare_ticket_response(ticket))
 
     return result
+@app.post("/tickets/ai-suggestion", response_model=AISuggestionResponse)
+async def generate_ai_suggestion(req: AISuggestionRequest):
+    from src.bot.ai_service import AIService
+    from src.bot.prompts import ISSUE_RAG_SOLUTION_PROMPT
+    from litellm import acompletion
+    import os
+    
+    ai = AIService()
+    context_guidelines = await ai.rag.retrieve_context(query=req.description, top_k=2)
+    prompt = ISSUE_RAG_SOLUTION_PROMPT.format(
+        context=context_guidelines,
+        text=req.description,
+        category_id=req.ticket_category_id,
+        priority_id=req.priority_level_id,
+        title=req.title,
+    )
+    response = await acompletion(
+        model=ai.rag_model,
+        messages=[{"role": "user", "content": prompt}],
+        api_key=os.getenv("LLM_API_KEY"),
+    )
+    ai_suggestion = response.choices[0].message.content.strip()
+    return AISuggestionResponse(ai_suggestion=ai_suggestion)
 
 
 @app.post("/tickets", response_model=TicketSchema, status_code=status.HTTP_201_CREATED)

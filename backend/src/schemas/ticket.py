@@ -69,6 +69,15 @@ class TicketCreate(BaseModel):
     # Reverted back: holds the AI RAG instructions during automated system creation
     ai_suggestion: Optional[str] = None  
 
+class AISuggestionRequest(BaseModel):
+    title: str
+    description: str
+    ticket_category_id: int
+    priority_level_id: int
+
+class AISuggestionResponse(BaseModel):
+    ai_suggestion: str
+
 
 class TicketStatusUpdate(BaseModel):
     status: str
