@@ -18,6 +18,7 @@ dependencies = [
     "aioboto3>=15.5.0",
     "python-multipart>=0.0.29",
     "pypdf>=6.12.2",
+    "gladiaio-sdk>=1.0.2",
 ]
 
 [dependency-groups]
