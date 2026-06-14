@@ -5,7 +5,9 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import func, text, or_, and_
 from typing import List, Optional
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import asyncio
+import random
 
 from src.database import engine, get_db, SessionLocal
 from src.models import (
@@ -91,6 +93,51 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+AUTO_ASSIGN_TIMEOUT_MINUTES = 30
+
+async def auto_assign_tickets():
+    while True:
+        try:
+            await asyncio.sleep(60)
+            with SessionLocal() as db:
+                timeout_threshold = datetime.now(timezone.utc) - timedelta(minutes=AUTO_ASSIGN_TIMEOUT_MINUTES)
+                
+                # check uppercase instead
+                active_status_names = ['CREATED', 'PENDING INFO', 'IN PROGRESS']
+                active_status_ids = [s.id for s in db.query(TicketStatusModel).filter(func.upper(TicketStatusModel.name).in_(active_status_names)).all()]
+                
+                unclaimed_tickets = db.query(Ticket).filter(
+                    Ticket.operator_id.is_(None),
+                    Ticket.status_id.in_(active_status_ids),
+                    Ticket.created_at < timeout_threshold
+                ).all()
+                
+                if unclaimed_tickets:
+                    operators = db.query(Staff).filter(Staff.role == 'OPERATOR').all()
+                    if operators:
+                        assigned_event_id = get_event_type_id(db, 'ASSIGNED')
+                        for ticket in unclaimed_tickets:
+                            chosen_op = random.choice(operators)
+                            ticket.operator_id = chosen_op.id
+                            
+                            history = TicketHistory(
+                                ticket_id=ticket.id,
+                                staff_id=None,
+                                event_type_id=assigned_event_id,
+                                event_payload=json.dumps({
+                                    "operator_id": chosen_op.id,
+                                    "ai_suggestion": f"Auto-assigned to {chosen_op.pii.full_name if chosen_op.pii else 'an operator'} after 15 minutes of inactivity."
+                                })
+                            )
+                            db.add(history)
+                        db.commit()
+        except Exception as e:
+            print(f"Auto-assign task error: {e}")
+
+@app.on_event("startup")
+async def startup_event():
+    asyncio.create_task(auto_assign_tickets())
 
 TICKET_LOAD_OPTIONS = (
     joinedload(Ticket.priority_level),

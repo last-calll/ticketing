@@ -244,6 +244,16 @@ function App() {
               fetchAnalytics();
             }
           }
+
+          const newlyAssigned = incoming.filter(
+            (newT) => newT.operator?.id === currentUserId && prevTickets.some((oldT) => oldT.id === newT.id && oldT.operator?.id !== currentUserId)
+          );
+          if (newlyAssigned.length > 0) {
+            const msg = newlyAssigned.length === 1
+              ? `You have been assigned to Ticket #${newlyAssigned[0].id} (${newlyAssigned[0].title || 'Untitled'})`
+              : `You have been assigned to ${newlyAssigned.length} new tickets!`;
+            alert(`${msg}`);
+          }
         }
         setTickets(incoming);
       } catch (err) {
