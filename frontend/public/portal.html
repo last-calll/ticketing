@@ -4,9 +4,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Last Call — Logistics Incident Portal</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📋</text></svg>" />
+  <title>Last Call: AI-Driven Incident Management System</title>
   <meta name="description"
-    content="Incident & Issues Management Architecture for After-Hours Logistics. Access the Telegram Field Bot or the Central Web Dashboard.">
+    content="Incident and Issues Management Architecture for After-Hours Logistics. Access the Telegram Field Bot or the Central Web Dashboard.">
   <style>
     /* ── Tokens: pulled directly from the project's App.css ── */
     :root {
@@ -111,6 +112,7 @@
       box-shadow: 0 4px 12px rgb(15 23 42 / 0.05);
       display: flex;
       flex-direction: column;
+      align-items: flex-start;
       gap: 0.75rem;
       transition: box-shadow 0.2s ease, border-color 0.2s ease;
     }
@@ -247,8 +249,9 @@
       }
 
       .card-badge {
-        font-size: 0.6rem;
-        padding: 0.2rem 0.5rem;
+        font-size: 0.5rem;
+        padding: 0.15rem 0.4rem;
+        letter-spacing: 0;
       }
 
       .card-title {
@@ -284,7 +287,7 @@
     <header class="portal-header">
       <div>
         <h1>Last Call</h1>
-        <p class="tagline">Incident &amp; Issues Management Architecture for After-Hours Logistics.</p>
+        <p class="tagline">AI-Driven Incident Management System.</p>
       </div>
     </header>
 
@@ -312,7 +315,7 @@
       <div class="portal-card dash-card">
         <span class="card-badge blue">Operator Interface</span>
         <h2 class="card-title">Central Web Dashboard</h2>
-        <p class="card-subtitle">Manage, triage, and resolve tickets from the back-office.</p>
+        <p class="card-subtitle">Manage and resolve tickets from the back-office.</p>
         <!-- <p class="card-desc">
                     Real-time ticket queue aggregation, automated AI urgency classification, and RAG-driven protocol recommendations.
                 </p> -->
