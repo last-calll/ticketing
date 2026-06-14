@@ -86,6 +86,10 @@ class TicketStatusUpdate(BaseModel):
 
 class TicketUpdate(BaseModel):
     staff_id: int
+    title: Optional[str] = None
+    description: Optional[str] = None
+    status_id: Optional[int] = None
+    operator_id: Optional[int] = None
     ticket_category_id: Optional[int] = None
     priority_level_id: Optional[int] = None
     resolution_type_id: Optional[int] = None

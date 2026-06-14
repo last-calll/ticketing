@@ -42,6 +42,9 @@ function App() {
   const [editingCommentId, setEditingCommentId] = useState(null);
   const [editingCommentBody, setEditingCommentBody] = useState('');
 
+  const [currentPage, setCurrentPage] = useState(1);
+  const TICKETS_PER_PAGE = 50;
+
   // SOP Document State
   const [sopDocuments, setSopDocuments] = useState([]);
   const [documentCategories, setDocumentCategories] = useState([]);
@@ -382,6 +385,9 @@ function App() {
       ai_suggestion: t.ai_suggestion || '',
       resolution_notes: t.resolution_notes || '',
       operator_id: t.operator ? t.operator.id : '',
+      title: t.title || '',
+      description: t.description || '',
+      status_id: t.status_id || '',
     });
     setIsEditModalOpen(true);
   };
@@ -395,6 +401,12 @@ function App() {
       if (editFormData.resolution_type_id) payload.resolution_type_id = parseInt(editFormData.resolution_type_id);
       if (editFormData.ai_suggestion !== '') payload.ai_suggestion = editFormData.ai_suggestion;
       if (editFormData.resolution_notes !== '') payload.resolution_notes = editFormData.resolution_notes;
+      if (editFormData.title !== '') payload.title = editFormData.title;
+      if (editFormData.description !== '') payload.description = editFormData.description;
+      if (editFormData.status_id) payload.status_id = parseInt(editFormData.status_id);
+      
+      // Handle operator unassignment specifically
+      payload.operator_id = editFormData.operator_id ? parseInt(editFormData.operator_id) : null;
 
       await api.patch(`/tickets/${editFormData.id}`, payload);
 
@@ -439,10 +451,8 @@ function App() {
 
   const handleReopenTicket = async (ticketId) => {
     try {
-      await api.patch(`/tickets/${ticketId}/status`, {
-        status: 'In progress',
-        staff_id: 1
-      });
+      const inProgressId = statuses.find(s => s.name.toUpperCase() === 'IN PROGRESS')?.id || 2;
+      await api.patch(`/tickets/${ticketId}`, { status_id: inProgressId, staff_id: 1 });
       refreshTickets();
       refreshTicketHistoryIfExpanded(ticketId);
     } catch (err) {
@@ -452,7 +462,8 @@ function App() {
 
   const handleClaimOperator = async (ticketId) => {
     try {
-      await api.patch(`/tickets/${ticketId}/operator`, { operator_id: 1, staff_id: 1 });
+      const inProgressId = statuses.find(s => s.name.toUpperCase() === 'IN PROGRESS')?.id || 2;
+      await api.patch(`/tickets/${ticketId}`, { operator_id: 1, status_id: inProgressId, staff_id: 1 });
       refreshTickets();
       refreshTicketHistoryIfExpanded(ticketId);
     } catch (err) {
@@ -462,7 +473,7 @@ function App() {
 
   const handleDropOperator = async (ticketId) => {
     try {
-      await api.patch(`/tickets/${ticketId}/operator`, { operator_id: null, staff_id: 1 });
+      await api.patch(`/tickets/${ticketId}`, { operator_id: null, staff_id: 1 });
       refreshTickets();
       refreshTicketHistoryIfExpanded(ticketId);
     } catch (err) {
@@ -471,7 +482,7 @@ function App() {
   };
 
   const displayedTickets = tickets.filter((t) => {
-    const searchTarget = t.vehicle?.license_plate || '';
+    const searchTarget = [t.id, t.title, t.vehicle?.license_plate, t.driver?.full_name].join(' ');
     if (searchTerm && !searchTarget.toLowerCase().includes(searchTerm.toLowerCase())) return false;
     if (priorityFilter && t.priority?.code !== priorityFilter) return false;
     if (statusFilter && t.status?.name !== statusFilter) return false;
@@ -480,6 +491,10 @@ function App() {
     if (unassignedFilter && t.operator) return false;
     return true;
   });
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, priorityFilter, statusFilter, dateFrom, dateTo, unassignedFilter, role]);
 
   const activeTickets = displayedTickets.filter(t => t.status?.name?.toUpperCase() !== 'RESOLVED' && t.status?.name?.toUpperCase() !== 'CLOSED');
   const completedTickets = displayedTickets.filter(t => t.status?.name?.toUpperCase() === 'RESOLVED' || t.status?.name?.toUpperCase() === 'CLOSED');
@@ -528,19 +543,23 @@ function App() {
               <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none' }}>Remove Operator</button>
             )}
 
-            <button onClick={() => openEditModal(t)} className="btn-status" style={{ marginLeft: '10px' }}>Edit</button>
+            {(role === 'MANAGER' || t.operator?.id === 1) && (
+              <button onClick={() => openEditModal(t)} className="btn-status" style={{ marginLeft: '10px' }}>Edit</button>
+            )}
 
-            {currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
+            {(role === 'MANAGER' || t.operator?.id === 1) && currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
               <button onClick={() => openResolveModal(t)} className="btn-status" style={{ marginLeft: '5px', background: '#10b981', color: 'white', border: 'none' }}>Resolve</button>
             )}
-            {currentStatus === 'RESOLVED' && (
+            {(role === 'MANAGER' || t.operator?.id === 1) && currentStatus === 'RESOLVED' && (
               <button onClick={() => handleReopenTicket(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#f5a623', color: 'white', border: 'none' }}>Unresolve</button>
             )}
 
-            <button onClick={() => handleDelete(t.id)} className="btn-delete" style={{ marginLeft: '5px' }}>Delete</button>
+            {role === 'MANAGER' && (
+              <button onClick={() => handleDelete(t.id)} className="btn-delete" style={{ marginLeft: '5px' }}>Delete</button>
+            )}
           </div>
         </div>
-        <p className="ticket-meta"><strong>Vehicle:</strong> {t.vehicle?.license_plate || 'Unknown'} | <strong>Priority:</strong> {t.priority?.label}</p>
+        <p className="ticket-meta"><strong>Vehicle:</strong> {t.vehicle?.license_plate || 'Unknown'} | <strong>Priority:</strong> {t.priority?.label} {role === 'MANAGER' && t.operator && ` | Operator: ${t.operator.full_name}`}</p>
 
         <div className="ticket-actions" style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #eee', display: 'flex', gap: '10px' }}>
           <button onClick={() => toggleComments(t.id)} className="btn-status">
@@ -1141,15 +1160,37 @@ function App() {
 
         <div className="standard-zone">
           <h3 className="zone-label">General Activity</h3>
-          <div className="ticket-list">{regularTickets.map(renderTicketCard)}</div>
+          <div className="ticket-list">
+            {regularTickets.slice((currentPage - 1) * TICKETS_PER_PAGE, currentPage * TICKETS_PER_PAGE).map(renderTicketCard)}
+          </div>
         </div>
 
         {generalCompletedTickets.length > 0 && (
           <div className="completed-zone" style={{ opacity: 0.7, marginTop: '30px' }}>
             <h3 className="zone-label">✅ Solved / Closed Activity</h3>
-            <div className="ticket-list">{generalCompletedTickets.map(renderTicketCard)}</div>
+            <div className="ticket-list">
+              {generalCompletedTickets.slice((currentPage - 1) * TICKETS_PER_PAGE, currentPage * TICKETS_PER_PAGE).map(renderTicketCard)}
+            </div>
           </div>
         )}
+
+        <div style={{ display: 'flex', justifyContent: 'center', gap: '15px', marginTop: '30px', marginBottom: '20px' }}>
+          <button 
+            disabled={currentPage === 1} 
+            onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+            style={{ padding: '8px 16px', background: currentPage === 1 ? '#e2e8f0' : '#3b82f6', color: currentPage === 1 ? '#94a3b8' : 'white', border: 'none', borderRadius: '4px', cursor: currentPage === 1 ? 'not-allowed' : 'pointer' }}
+          >
+            Previous
+          </button>
+          <span style={{ display: 'flex', alignItems: 'center', fontWeight: 'bold' }}>Page {currentPage}</span>
+          <button 
+            disabled={currentPage * TICKETS_PER_PAGE >= Math.max(regularTickets.length, generalCompletedTickets.length)} 
+            onClick={() => setCurrentPage(p => p + 1)}
+            style={{ padding: '8px 16px', background: currentPage * TICKETS_PER_PAGE >= Math.max(regularTickets.length, generalCompletedTickets.length) ? '#e2e8f0' : '#3b82f6', color: currentPage * TICKETS_PER_PAGE >= Math.max(regularTickets.length, generalCompletedTickets.length) ? '#94a3b8' : 'white', border: 'none', borderRadius: '4px', cursor: currentPage * TICKETS_PER_PAGE >= Math.max(regularTickets.length, generalCompletedTickets.length) ? 'not-allowed' : 'pointer' }}
+          >
+            Next Page
+          </button>
+        </div>
       </section>
 
       {/* CREATE MODAL */}
@@ -1240,8 +1281,11 @@ function App() {
                 </div>
 
                 <div>
-                  <label style={labelStyle}>Operator ID:</label>
-                  <input type="number" style={inputStyle} placeholder="Leave blank to drop" value={editFormData.operator_id} onChange={(e) => setEditFormData({ ...editFormData, operator_id: e.target.value })} />
+                  <label style={labelStyle}>Operator:</label>
+                  <select style={inputStyle} value={editFormData.operator_id} onChange={(e) => setEditFormData({ ...editFormData, operator_id: e.target.value })}>
+                    <option value="">-- Unassigned --</option>
+                    {staffList.map(s => <option key={s.id} value={s.id}>{s.full_name}</option>)}
+                  </select>
                 </div>
                 <div>
                   <label style={labelStyle}>Resolution Type:</label>
@@ -1250,9 +1294,17 @@ function App() {
                     {resolutionTypes.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                   </select>
                 </div>
+                <div>
+                  <label style={labelStyle}>Status:</label>
+                  <select style={inputStyle} value={editFormData.status_id} onChange={(e) => setEditFormData({ ...editFormData, status_id: e.target.value })}>
+                    <option value="">-- Keep Current --</option>
+                    {statuses.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </div>
               </div>
 
-              <div><label style={labelStyle}>Description:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.description_translated} onChange={(e) => setEditFormData({ ...editFormData, description_translated: e.target.value })} /></div>
+              <div><label style={labelStyle}>Title:</label><input type="text" style={inputStyle} value={editFormData.title} onChange={(e) => setEditFormData({ ...editFormData, title: e.target.value })} /></div>
+              <div><label style={labelStyle}>Description:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.description} onChange={(e) => setEditFormData({ ...editFormData, description: e.target.value })} /></div>
               <div><label style={labelStyle}>AI Insight Note:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.ai_suggestion} onChange={(e) => setEditFormData({ ...editFormData, ai_suggestion: e.target.value })} /></div>
               <div><label style={labelStyle}>Resolution Summary:</label><textarea style={{ ...inputStyle, height: '80px', resize: 'vertical' }} value={editFormData.resolution_notes} onChange={(e) => setEditFormData({ ...editFormData, resolution_notes: e.target.value })} /></div>
 
