@@ -1,5 +1,5 @@
 import asyncio
-
+import io
 from aiogram import Router, F
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
@@ -17,7 +17,6 @@ from src.bot.db_utils import (
     get_ai_lookup_data,
     add_ticket_attachments,
 )
-import io
 from src.s3_utils import upload_file_to_s3
 
 router = Router()
@@ -108,14 +107,14 @@ async def start_creation(message: Message, state: FSMContext):
     )
 
 
-@router.message(TicketForm.waiting_for_title)
+@router.message(TicketForm.waiting_for_title, F.text)
 async def process_title(message: Message, state: FSMContext):
     await state.update_data(title=message.text)
     await state.set_state(TicketForm.waiting_for_description)
     await message.answer("Got it. Now please describe the problem in detail:")
 
 
-@router.message(TicketForm.waiting_for_description)
+@router.message(TicketForm.waiting_for_description, F.text)
 async def process_description(message: Message, state: FSMContext):
     await state.update_data(description=message.text)
     await state.set_state(TicketForm.waiting_for_media)
@@ -128,7 +127,15 @@ async def process_description(message: Message, state: FSMContext):
     )
 
 
-@router.message(TicketForm.waiting_for_vehicle)
+@router.message(TicketForm.waiting_for_description, F.voice)
+async def reject_manual_voice_description(message: Message, state: FSMContext):
+    await message.answer(
+        "🎤 Voice messages are only supported in AI Mode. "
+        "Please click the '🤖 Switch to AI Mode' button or type your description here."
+    )
+
+
+@router.message(TicketForm.waiting_for_vehicle, F.text)
 async def process_vehicle(message: Message, state: FSMContext):
     vehicle_text = message.text.strip()
     vehicle_id = await asyncio.to_thread(find_vehicle_id, vehicle_text)
@@ -161,7 +168,7 @@ async def process_vehicle(message: Message, state: FSMContext):
     )
 
 
-@router.message(TicketForm.waiting_for_category)
+@router.message(TicketForm.waiting_for_category, F.text)
 async def process_category(message: Message, state: FSMContext):
     category_text = message.text.strip()
     category_id = await asyncio.to_thread(find_category_id, category_text)
@@ -183,18 +190,11 @@ async def process_category(message: Message, state: FSMContext):
     )
 
 
-@router.message(TicketForm.waiting_for_ai_description)
-async def process_ai_description(message: Message, state: FSMContext):
-    issue_text = message.text.strip()
-    if not issue_text:
-        await message.answer(
-            "Please describe your issue in one message so I can extract the right category, priority, and title."
-        )
-        return
-
+# --- AI MODE ONLY EXTRACTION FLOW ---
+async def _analyze_and_preview_ai_description(message: Message, state: FSMContext, issue_text: str):
     data = await state.get_data()
     vehicle_id = data.get("vehicle_id")
-    print(f"[AI FLOW] process_ai_description state={await state.get_state()} data={{'vehicle_id': vehicle_id, 'ai_mode': data.get('ai_mode')}}")
+    print(f"[AI FLOW] _analyze_and_preview_ai_description state={await state.get_state()} data={{'vehicle_id': vehicle_id, 'ai_mode': data.get('ai_mode')}}")
     if not vehicle_id:
         await message.answer(
             "I lost the selected vehicle. Please start again by creating a new ticket."
@@ -205,7 +205,7 @@ async def process_ai_description(message: Message, state: FSMContext):
     lookup_data = await asyncio.to_thread(get_ai_lookup_data)
     ai_service = AIService()
     try:
-        print(f"[AI] Analyzing description with model={ai_service.model}")
+        print(f"[AI] Analyzing description with model={ai_service.classify_model}")
         await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
         extraction = await ai_service.analyze_description(issue_text, lookup_data)
         print(f"[AI] Extraction result: {extraction}")
@@ -214,28 +214,28 @@ async def process_ai_description(message: Message, state: FSMContext):
         print(f"[AI] extraction failed: {exc}")
         traceback.print_exc()
         await message.answer(
-            "I couldn't analyze your description with AI right now. Please try again or switch off premium mode."
+            "I couldn't analyze your description with AI right now. Please try describing your issue again (you can type or send another voice message)."
         )
-        await clear_state_preserving_ai_mode(state)
         return
 
     ticket_category_id = extraction.get("ticket_category_id")
     priority_level_id = extraction.get("priority_level_id")
     title = extraction.get("title")
+    ai_suggestion = extraction.get("ai_suggestion", "")
 
     if not ticket_category_id or not priority_level_id or not title:
         await message.answer(
-            "The AI couldn't extract all required fields. Please try again or use manual mode."
+            "The AI couldn't extract all required fields from your description. Please try describing your issue again with more details (you can type or send another voice message)."
         )
-        await clear_state_preserving_ai_mode(state)
         return
 
-    # Store AI extraction in state temporarily (don't save to DB yet)
+    # Store AI extraction and the RAG advisory text in state explicitly
     await state.update_data(
         ai_extracted_title=title,
         ai_extracted_category_id=ticket_category_id,
         ai_extracted_priority_id=priority_level_id,
         ai_extracted_description=issue_text,
+        ai_suggestion=ai_suggestion
     )
 
     # Get category name for display
@@ -252,14 +252,18 @@ async def process_ai_description(message: Message, state: FSMContext):
             priority_name = pri.get("name", "Unknown")
             break
 
-    # Show preview of AI extraction
+    # Show preview of AI extraction, along with the RAG guidance plan
     preview_text = (
         "🤖 <b>AI Preview</b>\n\n"
         f"<b>Title:</b> {title}\n"
         f"<b>Category:</b> {category_name}\n"
         f"<b>Priority:</b> {priority_name}\n\n"
-        "Does this look correct?"
     )
+    
+    if ai_suggestion:
+        preview_text += f"📋 <b>Immediate SOP Instructions:</b>\n<i>{ai_suggestion}</i>\n\n"
+        
+    preview_text += "Does this look correct?"
     
     kb = [
         [KeyboardButton(text="✅ Confirm")],
@@ -270,6 +274,73 @@ async def process_ai_description(message: Message, state: FSMContext):
     
     await state.set_state(TicketForm.waiting_for_ai_preview_confirmation)
     await message.answer(preview_text, reply_markup=keyboard, parse_mode="HTML")
+
+
+@router.message(TicketForm.waiting_for_ai_description, F.text)
+async def process_ai_description(message: Message, state: FSMContext):
+    issue_text = message.text.strip()
+    if not issue_text:
+        await message.answer(
+            "Please describe your issue in one message so I can extract the right category, priority, and title."
+        )
+        return
+    await _analyze_and_preview_ai_description(message, state, issue_text)
+
+
+@router.message(TicketForm.waiting_for_ai_description, F.voice)
+async def process_ai_voice_description(message: Message, state: FSMContext):
+    await message.answer("🎤 Processing your voice message, please wait...")
+    
+    voice = message.voice
+    file_id = voice.file_id
+    
+    try:
+        file = await message.bot.get_file(file_id)
+        file_io = io.BytesIO()
+        await message.bot.download_file(file.file_path, file_io)
+        voice_bytes = file_io.getvalue()
+    except Exception as exc:
+        print(f"[AI Voice] Failed to download voice message: {exc}")
+        await message.answer("❌ Failed to download your voice message. Please try sending it again or typing your description.")
+        return
+    
+    # 1. Transcribe
+    try:
+        from src.bot.gladia_service import transcribe_audio_bytes
+        transcript = await transcribe_audio_bytes(voice_bytes)
+        print(f"[AI Voice] Transcribed: {transcript}")
+    except Exception as exc:
+        import traceback
+        print(f"[AI Voice] Transcription failed: {exc}")
+        traceback.print_exc()
+        await message.answer("❌ Sorry, I couldn't transcribe your voice message. Please try speaking clearly, resending the voice message, or typing your description.")
+        return
+        
+    if not transcript:
+        await message.answer("❌ I couldn't hear any text in that voice message. Please try speaking clearly, resending the voice message, or typing your description.")
+        return
+        
+    await message.answer(f"📝 <b>Transcribed Description:</b>\n<i>{transcript}</i>", parse_mode="HTML")
+    
+    # 2. Upload voice file to S3 as attachment
+    original_name = file.file_path.split("/")[-1] if file.file_path else f"voice_{file_id}.ogg"
+    if not original_name.endswith(".ogg"):
+        original_name += ".ogg"
+    content_type = "audio/ogg"
+    
+    try:
+        s3_key = await upload_file_to_s3(voice_bytes, original_name, content_type)
+        await state.update_data(voice_attachment={
+            "s3_object_key": s3_key,
+            "file_name": original_name,
+            "file_type": content_type
+        })
+    except Exception as exc:
+        print(f"[AI Voice] S3 upload failed: {exc}")
+        
+    # 3. Analyze transcription with AI
+    await _analyze_and_preview_ai_description(message, state, transcript)
+
 
 @router.message(TicketForm.waiting_for_ai_preview_confirmation, F.text == "✅ Confirm")
 async def confirm_ai_ticket(message: Message, state: FSMContext):
@@ -302,28 +373,19 @@ async def confirm_ai_ticket(message: Message, state: FSMContext):
 
 @router.message(TicketForm.waiting_for_ai_preview_confirmation, F.text == "✏️ Edit Info")
 async def edit_ai_ticket(message: Message, state: FSMContext):
-    """User wants to edit the AI extraction - switch to manual flow"""
-    data = await state.get_data()
-    
-    # Restore the extracted data into the manual flow fields
-    title = data.get("ai_extracted_title")
-    category_id = data.get("ai_extracted_category_id")
-    description = data.get("ai_extracted_description")
-    
-    # Set to edit category first
+    """User wants to edit the AI extraction - switch to manual flow modification"""
     await state.set_state(TicketForm.waiting_for_ai_edit_category)
     
-    # Get category buttons
     category_buttons = await asyncio.to_thread(get_category_buttons)
     keyboard = ReplyKeyboardMarkup(keyboard=category_buttons, resize_keyboard=True)
     
     await message.answer(
-        f"Current category selected. Choose a different one or keep it:",
+        "Current category selected. Choose a different one or keep it:",
         reply_markup=keyboard,
     )
 
 
-@router.message(TicketForm.waiting_for_ai_edit_category)
+@router.message(TicketForm.waiting_for_ai_edit_category, F.text)
 async def edit_ai_category(message: Message, state: FSMContext):
     """Handle category edit in AI flow"""
     category_text = message.text.strip()
@@ -346,7 +408,7 @@ async def edit_ai_category(message: Message, state: FSMContext):
     )
 
 
-@router.message(TicketForm.waiting_for_ai_edit_title)
+@router.message(TicketForm.waiting_for_ai_edit_title, F.text)
 async def edit_ai_title(message: Message, state: FSMContext):
     """Handle title edit in AI flow"""
     if message.text != "Done with title":
@@ -359,7 +421,7 @@ async def edit_ai_title(message: Message, state: FSMContext):
     )
 
 
-@router.message(TicketForm.waiting_for_ai_edit_description)
+@router.message(TicketForm.waiting_for_ai_edit_description, F.text)
 async def edit_ai_description(message: Message, state: FSMContext):
     """Handle description edit in AI flow"""
     if message.text != "Done with description":
@@ -370,19 +432,17 @@ async def edit_ai_description(message: Message, state: FSMContext):
     
     title = data.get("ai_extracted_title")
     category_id = data.get("ai_extracted_category_id")
-    description = data.get("ai_extracted_description")
     priority_id = data.get("ai_extracted_priority_id")
+    ai_suggestion = data.get("ai_suggestion", "")
     
     lookup_data = await asyncio.to_thread(get_ai_lookup_data)
     
-    # Get category name for display
     category_name = "Unknown"
     for cat in lookup_data.get("categories", []):
         if cat.get("id") == category_id:
             category_name = cat.get("name", "Unknown")
             break
 
-    # Get priority name for display
     priority_name = "Unknown"
     for pri in lookup_data.get("priorities", []):
         if pri.get("id") == priority_id:
@@ -395,8 +455,11 @@ async def edit_ai_description(message: Message, state: FSMContext):
         f"<b>Title:</b> {title}\n"
         f"<b>Category:</b> {category_name}\n"
         f"<b>Priority:</b> {priority_name}\n\n"
-        "Ready to send?"
     )
+    if ai_suggestion:
+        preview_text += f"📋 <b>Immediate SOP Instructions:</b>\n<i>{ai_suggestion}</i>\n\n"
+        
+    preview_text += "Ready to send?"
     
     kb = [
         [KeyboardButton(text="✅ Confirm")],
@@ -458,9 +521,10 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
     vehicle_id = user_data.get("vehicle_id")
     category_id = user_data.get("ai_extracted_category_id")
     priority_id = user_data.get("ai_extracted_priority_id")
+    ai_suggestion = user_data.get("ai_suggestion")  # Correctly pulled via the unified key
     
     try:
-        # Save ticket to database
+        # Pass ai_suggestion directly to create_ticket_for_telegram parameters
         result = await asyncio.to_thread(
             create_ticket_for_telegram,
             title,
@@ -469,6 +533,7 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
             vehicle_id=vehicle_id,
             ticket_category_id=int(category_id),
             priority_level_id=int(priority_id),
+            ai_suggestion=ai_suggestion  # Unified DB entry point parameter mapping
         )
         ticket_id = result.get("ticket_id")
         driver_id = result.get("driver_id")
@@ -478,9 +543,23 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
             await message.answer("Uploading your media, please wait...")
             await _process_ticket_media(message.bot, ticket_id, driver_id, media_ids)
 
+        voice_attachment = user_data.get("voice_attachment")
+        if voice_attachment:
+            await asyncio.to_thread(
+                add_ticket_attachments,
+                ticket_id,
+                driver_id,
+                [voice_attachment]
+            )
+
+        success_response = f"🚛 Ticket submitted successfully! (ID: {ticket_id})"
+        if ai_suggestion:
+            success_response += f"\n\n🚨 <b>Reminder SOP Action Plan:</b>\n{ai_suggestion}"
+
         await message.answer(
-            f"🚛 Ticket submitted successfully! (ID: {ticket_id})",
+            success_response,
             reply_markup=ReplyKeyboardRemove(),
+            parse_mode="HTML"
         )
     except Exception as exc:
         print(f"Ticket creation failed: {exc}")
@@ -498,11 +577,7 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
         await clear_state_preserving_ai_mode(state)
 
 
-
-
-
-
-# Capture Media for Regular Flow (Photo/Video)
+# --- REGULAR USUAL MODE FLOW ---
 @router.message(TicketForm.waiting_for_media, F.photo | F.video)
 async def handle_media(message: Message, state: FSMContext):
     """Handle media upload in regular flow"""
@@ -546,6 +621,7 @@ async def finalize_ticket(message: Message, state: FSMContext):
             str(message.chat.id),
             vehicle_id=vehicle_id,
             ticket_category_id=ticket_category_id,
+            ai_suggestion=None  # Standard tickets don't include RAG logic
         )
         ticket_id = result.get("ticket_id")
         driver_id = result.get("driver_id")
@@ -576,6 +652,7 @@ async def finalize_ticket(message: Message, state: FSMContext):
         await clear_state_preserving_ai_mode(state)
 
 
+# --- GENERAL INTERFACE SYSTEM ---
 @router.message(F.text == "📋 Check Ticket Status", StateFilter("*"))
 async def start_status_check(message: Message, state: FSMContext):
     await state.set_state(TicketForm.viewing_tickets)
@@ -590,7 +667,6 @@ async def start_status_check(message: Message, state: FSMContext):
         await clear_state_preserving_ai_mode(state)
         return
     
-    # Create buttons for each ticket using titles
     kb = []
     ticket_lookup = {}
     for ticket in user_tickets:
@@ -657,7 +733,7 @@ async def back_to_main(message: Message, state: FSMContext):
 
 
 def format_ticket_details(ticket: dict) -> str:
-    """Format ticket details for display"""
+    """Format ticket details for display including AI instructions if populated"""
     status_emoji = {
         "OPEN": "🟢",
         "IN_PROGRESS": "🔵", 
@@ -666,7 +742,7 @@ def format_ticket_details(ticket: dict) -> str:
     }
     emoji = status_emoji.get(ticket.get("status", "OPEN"), "⚪")
     
-    return (
+    text_blob = (
         f"{emoji} <b>Status:</b> {ticket.get('status', 'Unknown')}\n"
         f"<b>Category:</b> {ticket.get('category', 'N/A')}\n"
         f"<b>Vehicle:</b> {ticket.get('vehicle', 'N/A')}\n"
@@ -674,6 +750,12 @@ def format_ticket_details(ticket: dict) -> str:
         f"<b>Description:</b> {ticket.get('description', 'N/A')}\n"
         f"<b>Created:</b> {ticket.get('created_at', 'N/A')}\n"
     )
+    
+    # Updated text layout extraction targeting unified property key
+    if ticket.get("ai_suggestion"):
+        text_blob += f"\n📋 <b>AI SOP Solution Plan:</b>\n<i>{ticket['ai_suggestion']}</i>\n"
+        
+    return text_blob
 
 
 @router.message(Command("premium"), StateFilter("*"))

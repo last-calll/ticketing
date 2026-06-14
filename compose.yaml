@@ -33,7 +33,11 @@ services:
       - AWS_REGION=${AWS_REGION}  # not needed for rustfs but needed for boto3
       - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
       - LLM_MODEL_NAME=${LLM_MODEL_NAME}
+      - LLM_RAG_GENERATION_MODEL=${LLM_RAG_GENERATION_MODEL}
+      - LLM_EMBEDDING_MODEL=${LLM_EMBEDDING_MODEL}
       - LLM_API_KEY=${LLM_API_KEY}
+      - GLADIA_API_KEY=${GLADIA_API_KEY}
+      - GLADIA_TRANSCRIPTION_LANGUAGES=${GLADIA_TRANSCRIPTION_LANGUAGES}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     volumes:
@@ -61,7 +65,11 @@ services:
       - AWS_REGION=${AWS_REGION}  # not needed for rustfs but needed for boto3
       - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
       - LLM_MODEL_NAME=${LLM_MODEL_NAME}
+      - LLM_RAG_GENERATION_MODEL=${LLM_RAG_GENERATION_MODEL}
+      - LLM_EMBEDDING_MODEL=${LLM_EMBEDDING_MODEL}
       - LLM_API_KEY=${LLM_API_KEY}
+      - GLADIA_API_KEY=${GLADIA_API_KEY}
+      - GLADIA_TRANSCRIPTION_LANGUAGES=${GLADIA_TRANSCRIPTION_LANGUAGES}
     volumes:
       - ./backend:/app
       - /app/.venv

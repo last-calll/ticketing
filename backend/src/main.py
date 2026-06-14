@@ -1,5 +1,5 @@
 import uvicorn
-from fastapi import FastAPI, Depends, HTTPException, status, Query, Response, Body, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, status, Query, Response, Body, UploadFile, File, Form, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import func, text, or_, and_
@@ -20,8 +20,9 @@ from src.models import (
     Vehicle,
     Comment,
     Attachment,
+    RAGDocument,
 )
-from src.models.lookups import Language, ResolutionType, HistoryEventType
+from src.models.lookups import Language, ResolutionType, HistoryEventType, DocumentCategory
 from src.models.user import StaffPII, DriverPII
 from src.schemas import (
     TicketCreate,
@@ -38,10 +39,15 @@ from src.schemas import (
     HistorySchema,
     DriverNested,
     StaffRead,
+    RAGUploadResponse,
+    RAGDocumentResponse,
 )
 from src.s3_utils import upload_file_to_s3, get_s3_client, AWS_S3_BUCKET
 from dotenv import load_dotenv
 from fastapi.responses import StreamingResponse
+
+from src.bot.ingest_docs import build_vector_database
+import os
 
 load_dotenv()
 
@@ -191,6 +197,12 @@ def root():
 @app.get("/categories")
 def list_categories(db: Session = Depends(get_db)):
     return db.query(TicketCategoryModel).all()
+
+
+@app.get("/document-categories")
+def list_document_categories(db: Session = Depends(get_db)):
+    """List all document categories for PDFs."""
+    return db.query(DocumentCategory).all()
 
 
 @app.get("/priorities")
@@ -849,6 +861,125 @@ def get_analytics_summary(db: Session = Depends(get_db)):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)
         )
 
+
+@app.post("/admin/upload-pdf", response_model=List[RAGUploadResponse])
+async def upload_rag_pdf(
+    background_tasks: BackgroundTasks,
+    files: List[UploadFile] = File(...),
+    uploaded_by_staff_id: Optional[int] = Form(None),
+    document_category_id: Optional[int] = Form(None),
+    db: Session = Depends(get_db)
+):
+    """Upload multiple PDFs (manager) -> store in S3 -> trigger ingestion into pgvector in background -> save metadata to DB."""
+    category_id = document_category_id if document_category_id and document_category_id > 0 else None
+    uploaded_by_id = uploaded_by_staff_id if uploaded_by_staff_id and uploaded_by_staff_id > 0 else None
+
+    responses = []
+    for file in files:
+        content = await file.read()
+        filename = file.filename or "uploaded.pdf"
+
+        s3_key = await upload_file_to_s3(content, filename, file.content_type or "application/pdf")
+        print(f"[Upload] Saved to S3 key: {s3_key}")
+
+        background_tasks.add_task(build_vector_database, pdf_bytes=content, s3_key=s3_key)
+
+        try:
+            rag_doc = RAGDocument(
+                s3_object_key=s3_key,
+                file_name=filename,
+                uploaded_by_staff_id=uploaded_by_id,
+                document_category_id=category_id
+            )
+            db.add(rag_doc)
+            db.commit()
+            db.refresh(rag_doc)
+        except Exception as e:
+            print(f"[Upload] Database metadata save failed: {e}")
+            db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Database metadata save failed: {e}")
+
+        responses.append(RAGUploadResponse(
+            message="Uploaded and processing in background",
+            s3_object_key=s3_key
+        ))
+
+    return responses
+
+
+@app.get("/admin/documents", response_model=List[RAGDocumentResponse])
+def list_rag_documents(db: Session = Depends(get_db)):
+    """List all RAG documents metadata."""
+    docs = db.query(RAGDocument).order_by(RAGDocument.id.desc()).all()
+    return docs
+
+
+@app.get("/admin/documents/{document_id}/download")
+async def download_rag_document(document_id: int, db: Session = Depends(get_db)):
+    """Proxy download/view for RAG documents."""
+    doc = db.query(RAGDocument).filter(RAGDocument.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    async def stream_generator():
+        async with get_s3_client() as client:
+            try:
+                response = await client.get_object(Bucket=AWS_S3_BUCKET, Key=doc.s3_object_key)
+                body = response["Body"]
+                while True:
+                    chunk = await body.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+            except Exception as e:
+                print(f"Error streaming document: {e}")
+
+    headers = {
+        "Content-Disposition": f'inline; filename="{doc.file_name}"'
+    }
+    return StreamingResponse(
+        stream_generator(),
+        media_type="application/pdf",
+        headers=headers
+    )
+
+
+@app.delete("/admin/documents/{document_id}")
+async def delete_rag_document(document_id: int, db: Session = Depends(get_db)):
+    """Delete a RAG document from DB, S3, and delete its chunks from pgvector embeddings table."""
+    doc = db.query(RAGDocument).filter(RAGDocument.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    s3_key = doc.s3_object_key
+
+    # 1. Delete matching chunks from vector database table
+    table_name = os.getenv("PGVECTOR_TABLE", "embeddings")
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        try:
+            import psycopg2
+            with psycopg2.connect(database_url) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(f"DELETE FROM {table_name} WHERE id LIKE %s;", (f"{s3_key}#%",))
+                    conn.commit()
+            print(f"[Delete] Removed chunks for s3_key: {s3_key}")
+        except Exception as e:
+            print(f"[Delete] Failed to delete chunks from vector db: {e}")
+
+    # 2. Delete file from S3
+    try:
+        async with get_s3_client() as client:
+            await client.delete_object(Bucket=AWS_S3_BUCKET, Key=s3_key)
+        print(f"[Delete] Deleted S3 object: {s3_key}")
+    except Exception as e:
+        print(f"[Delete] Failed to delete from S3: {e}")
+
+    # 3. Delete from relational DB
+    db.delete(doc)
+    db.commit()
+
+    return {"message": "Document and all associated vector chunks successfully deleted"}
 
 if __name__ == "__main__":
     uvicorn.run("src.main:app", host="0.0.0.0", port=8000, reload=True)

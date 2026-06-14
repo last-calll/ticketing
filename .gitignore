@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .venv/
 .idea/
+
+# Block raw demo files and scripts at the project root
+*.pdf

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import api from './api';
 import './App.css';
 import { Pie, Bar } from 'react-chartjs-2';
@@ -13,6 +13,11 @@ function App() {
 
   // Lookup Data
   const [categories, setCategories] = useState([]);
+
+  const ticketsRef = useRef(tickets);
+  useEffect(() => {
+    ticketsRef.current = tickets;
+  }, [tickets]);
   const [priorities, setPriorities] = useState([]);
   const [statuses, setStatuses] = useState([]);
   const [languages, setLanguages] = useState([]);
@@ -34,6 +39,13 @@ function App() {
   const [newComment, setNewComment] = useState('');
   const [editingCommentId, setEditingCommentId] = useState(null);
   const [editingCommentBody, setEditingCommentBody] = useState('');
+
+  // SOP Document State
+  const [sopDocuments, setSopDocuments] = useState([]);
+  const [documentCategories, setDocumentCategories] = useState([]);
+  const [uploadFiles, setUploadFiles] = useState([]);
+  const [docCategoryInput, setDocCategoryInput] = useState('');
+  const [isUploadingDoc, setIsUploadingDoc] = useState(false);
 
   // Modals Data
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -101,6 +113,69 @@ function App() {
     }
   };
 
+  const fetchSopDocuments = async () => {
+    try {
+      const res = await api.get('/admin/documents');
+      setSopDocuments(res.data);
+    } catch (err) {
+      console.error('Error fetching documents:', err);
+    }
+  };
+
+  const fetchDocumentCategories = async () => {
+    try {
+      const res = await api.get('/document-categories');
+      setDocumentCategories(res.data);
+    } catch (err) {
+      console.error('Error fetching document categories:', err);
+    }
+  };
+
+  const handleDocUpload = async (e) => {
+    e.preventDefault();
+    if (uploadFiles.length === 0) {
+      alert('Please select at least one PDF file to upload.');
+      return;
+    }
+    const formData = new FormData();
+    uploadFiles.forEach((file) => {
+      formData.append('files', file);
+    });
+    formData.append('uploaded_by_staff_id', 1);
+    if (docCategoryInput) {
+      formData.append('document_category_id', parseInt(docCategoryInput));
+    }
+
+    try {
+      setIsUploadingDoc(true);
+      await api.post('/admin/upload-pdf', formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      });
+      alert('Documents uploaded successfully. They are still being processed in the background.');
+      setUploadFiles([]);
+      setDocCategoryInput('');
+      const fileInput = document.getElementById('document-file-input');
+      if (fileInput) fileInput.value = '';
+      fetchSopDocuments();
+    } catch (err) {
+      alert('Failed to upload document: ' + (err?.response?.data?.detail || err.message));
+    } finally {
+      setIsUploadingDoc(false);
+    }
+  };
+
+  const handleDocDelete = async (id) => {
+    if (!window.confirm('Are you sure you want to delete this document?')) return;
+    try {
+      await api.delete(`/admin/documents/${id}`);
+      fetchSopDocuments();
+    } catch (err) {
+      alert('Failed to delete document: ' + (err?.response?.data?.detail || err.message));
+    }
+  };
+
   const fetchReferenceData = async () => {
     try {
       const [catRes, prioRes, statRes, langRes, resTypeRes] = await Promise.all([
@@ -126,9 +201,40 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const interval = setInterval(async () => {
+      try {
+        const res = await api.get('/tickets');
+        const incoming = res.data || [];
+        const prevTickets = ticketsRef.current;
+        if (prevTickets && prevTickets.length > 0) {
+          const newTickets = incoming.filter(
+            (newT) => !prevTickets.some((oldT) => oldT.id === newT.id)
+          );
+          if (newTickets.length > 0) {
+            const msg = newTickets.length === 1
+              ? `New ticket created!\nID: ${newTickets[0].id}\nTitle: ${newTickets[0].title || 'N/A'}`
+              : `${newTickets.length} new tickets created!`;
+            alert(msg);
+            if (role === 'MANAGER') {
+              fetchAnalytics();
+            }
+          }
+        }
+        setTickets(incoming);
+      } catch (err) {
+        console.error('Error polling tickets:', err);
+      }
+    }, 5000);
+
+    return () => clearInterval(interval);
+  }, [role]);
+
+  useEffect(() => {
     if (role === 'MANAGER') {
       fetchAnalytics();
       loadHistory('');
+      fetchSopDocuments();
+      fetchDocumentCategories();
     }
   }, [role]);
 
@@ -474,6 +580,7 @@ function App() {
 
                     const isImage = a.file_type && a.file_type.startsWith('image/');
                     const isVideo = a.file_type && a.file_type.startsWith('video/');
+                    const isAudio = a.file_type && (a.file_type.startsWith('audio/') || a.file_name.endsWith('.ogg') || a.file_name.endsWith('.mp3') || a.file_name.endsWith('.wav'));
 
                     return (
                       <div key={a.id} style={{ display: 'flex', flexDirection: 'column', gap: '5px', padding: '10px', border: '1px solid #e2e8f0', borderRadius: '6px', background: '#f8fafc', width: '200px' }}>
@@ -483,9 +590,17 @@ function App() {
                           </a>
                         ) : isVideo ? (
                           <video src={s3Url} controls style={{ width: '100%', height: '120px', borderRadius: '4px', backgroundColor: '#000' }} />
+                        ) : isAudio ? (
+                          <div style={{ width: '100%', height: '120px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#e2e8f0', borderRadius: '4px', padding: '5px' }}>
+                            <span style={{ fontSize: '0.85em', color: '#475569', marginBottom: '8px', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', width: '100%', textAlign: 'center' }} title={a.file_name}>🎵 Audio</span>
+                            <audio src={s3Url} controls style={{ width: '100%', height: '32px' }} />
+                            <a href={s3Url} target="_blank" rel="noreferrer" download style={{ fontSize: '0.75em', marginTop: '6px', color: '#3b82f6', textDecoration: 'underline' }}>Download</a>
+                          </div>
                         ) : (
-                          <div style={{ width: '100%', height: '120px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#e2e8f0', borderRadius: '4px', color: '#475569' }}>
-                            📄 Document
+                          <div style={{ width: '100%', height: '120px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#e2e8f0', borderRadius: '4px', padding: '10px' }}>
+                            <span style={{ fontSize: '1.5em' }}>📄</span>
+                            <span style={{ fontSize: '0.8em', color: '#475569', margin: '4px 0', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', width: '100%', textAlign: 'center' }} title={a.file_name}>{a.file_name}</span>
+                            <a href={s3Url} target="_blank" rel="noreferrer" download style={{ fontSize: '0.75em', color: '#3b82f6', textDecoration: 'underline' }}>Download</a>
                           </div>
                         )}
                       </div>
@@ -619,6 +734,95 @@ function App() {
                   }}
                   options={{ responsive: true, scales: { y: { beginAtZero: true } } }}
                 />
+              )}
+            </div>
+          </div>
+
+          <div className="card" style={{ marginTop: '30px', padding: '25px', background: '#fff', borderRadius: '10px', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)' }}>
+            <h2 style={{ margin: '0 0 20px 0', color: '#1e293b' }}>SOP Documents Manager</h2>
+            
+            <form onSubmit={handleDocUpload} style={{ display: 'flex', gap: '15px', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '25px', paddingBottom: '20px', borderBottom: '1px solid #e2e8f0' }}>
+              <div style={{ flex: '1', minWidth: '200px' }}>
+                <label style={labelStyle}>SOP Document (PDF):</label>
+                <input
+                  id="document-file-input"
+                  type="file"
+                  accept=".pdf"
+                  required
+                  multiple
+                  onChange={(e) => setUploadFiles(Array.from(e.target.files))}
+                  style={inputStyle}
+                />
+              </div>
+              <div style={{ width: '200px' }}>
+                <label style={labelStyle}>Category:</label>
+                <select
+                  value={docCategoryInput}
+                  onChange={(e) => setDocCategoryInput(e.target.value)}
+                  style={inputStyle}
+                >
+                  <option value="">-- No Category --</option>
+                  {documentCategories.map(c => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="submit"
+                disabled={isUploadingDoc}
+                className="btn-status"
+                style={{ background: '#10b981', color: 'white', padding: '10px 20px', border: 'none', fontWeight: 'bold' }}
+              >
+                {isUploadingDoc ? 'Uploading...' : 'Upload & Ingest'}
+              </button>
+            </form>
+
+            <div style={{ maxHeight: '350px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#f8fafc', padding: '15px' }}>
+              {sopDocuments.length === 0 ? (
+                <p style={{ textAlign: 'center', color: '#64748b', margin: 0, padding: '20px 0' }}>No SOP documents uploaded yet.</p>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '15px' }}>
+                  {sopDocuments.map(doc => {
+                    const catName = documentCategories.find(c => c.id === doc.document_category_id)?.name || 'None';
+                    const apiUrl = import.meta.env.VITE_API_URL || `${window.location.protocol}//${window.location.hostname}:8000`;
+                    const docUrl = `${apiUrl}/admin/documents/${doc.id}/download`;
+                    return (
+                      <div key={doc.id} className="ticket-item" style={{ padding: '15px', border: '1px solid #e2e8f0', margin: 0, borderRadius: '8px', background: '#fff', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', height: '140px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', boxSizing: 'border-box' }}>
+                        <div style={{ overflow: 'hidden' }}>
+                          <div style={{ fontWeight: 'bold', fontSize: '0.9em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <a href={docUrl} target="_blank" rel="noreferrer" style={{ textDecoration: 'none', color: '#3b82f6' }} title={doc.file_name}>
+                              📄 {doc.file_name}
+                            </a>
+                          </div>
+                          <div style={{ fontSize: '0.8em', color: '#64748b', marginTop: '6px' }}>
+                            <strong>Category:</strong> {catName}
+                          </div>
+                          <div style={{ fontSize: '0.75em', color: '#94a3b8', marginTop: '2px' }}>
+                            {new Date(doc.created_at).toLocaleDateString()}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '10px' }}>
+                          <a
+                            href={docUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn-status"
+                            style={{ textDecoration: 'none', display: 'inline-block', background: '#3b82f6', color: 'white', border: 'none', padding: '4px 8px', fontSize: '0.8em', borderRadius: '4px' }}
+                          >
+                            View
+                          </a>
+                          <button
+                            onClick={() => handleDocDelete(doc.id)}
+                            className="btn-delete"
+                            style={{ padding: '4px 8px', fontSize: '0.8em' }}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
           </div>
