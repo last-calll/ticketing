@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+title: "Last Call: AI-Driven Incident Management System"
+message: "If you use this software, please cite it as below."
+type: software
+authors:
+  - family-names: "Oliinyk"
+    given-names: "Leonid"
+    orcid: "https://orcid.org/0009-0000-9392-2271"
+  - family-names: "Prantsypal"
+    given-names: "Mariia"
+  - family-names: "Lall"
+    given-names: "Sara"
+version: 1.0.0
+date-released: 2026-06-15
+abstract: "Last Call is an AI-powered logistics incident ticketing system. It allows field drivers to report breakdowns, accidents, or documentation issues via a Telegram Bot (supporting voice transcription). Tickets are automatically classified using LLMs and managed in real-time on a web operator dashboard."
+keywords:
+  - "logistics"
+  - "incident reporting"
+  - "Telegram Bot"
+  - "Speech-to-Text"
+  - "RAG"
+license: "MIT"
+repository-code: "https://github.com/last-calll/ticketing"
