@@ -1,5 +1,16 @@
 # Ticketing System
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-brightgreen.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.14-3776AB.svg?logo=python&logoColor=white)](https://www.python.org)
+[![Docker](https://img.shields.io/badge/Docker-Ready-3776AB.svg?logo=docker&logoColor=white)](https://www.docker.com)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.135-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![React](https://img.shields.io/badge/React-19.2-61DAFB.svg?logo=react&logoColor=white)](https://react.dev)
+[![Vite](https://img.shields.io/badge/Vite-7.3-9135FF.svg?logo=vite&logoColor=white)](https://vite.dev)
+[![Telegram](https://img.shields.io/badge/Telegram_Bot-aiogram_3.27-26A5E4.svg?logo=telegram&logoColor=white)](https://aiogram.dev)
+[![Gladia STT](https://img.shields.io/badge/Gladia_STT-v2-6C5CE7.svg)](https://gladia.io)
+[![pgvector](https://img.shields.io/badge/pgvector-0.8-4169E1.svg?logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
+[![rustfs](https://img.shields.io/badge/rustfs-1.0-0196D0.svg?logo=rustfs&logoColor=white)](https://rustfs.com)
+
 This monorepo contains a **FastAPI** backend and a **React + Vite** frontend. Use Docker Compose to run both services in a unified development environment.
 
 ## 1. Prerequisites
