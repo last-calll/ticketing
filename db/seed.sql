@@ -121,7 +121,6 @@ CREATE TABLE IF NOT EXISTS ticketing.tickets (
     vehicle_id INTEGER NOT NULL REFERENCES ticketing.vehicles(id),
     driver_id INTEGER NOT NULL REFERENCES ticketing.drivers(id),
     operator_id INTEGER NULL REFERENCES ticketing.staff(id),
-    assignee_id INTEGER NULL REFERENCES ticketing.staff(id),
     ticket_category_id INTEGER NOT NULL REFERENCES ticketing.ticket_categories(id),
     priority_level_id INTEGER NOT NULL REFERENCES ticketing.priority_levels(id),
     status_id INTEGER NOT NULL REFERENCES ticketing.ticket_statuses(id),
@@ -131,6 +130,7 @@ CREATE TABLE IF NOT EXISTS ticketing.tickets (
     description_translated TEXT NULL,
     ai_suggestion TEXT NULL,
     resolution_notes TEXT NULL,
+    source VARCHAR(50) NOT NULL DEFAULT 'WEB',
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -225,7 +225,9 @@ INSERT INTO ticketing.history_event_types (id, name, description) OVERRIDING SYS
 (1, 'TICKET_CREATED', 'Initial ticket creation'),
 (2, 'STATUS_CHANGED', 'Workflow state transition'),
 (3, 'COMMENT_ADDED', 'Staff added a worklog entry'),
-(4, 'ASSIGNED', 'Staff member assigned to ticket')
+(4, 'ASSIGNED', 'Staff member assigned to ticket'),
+(5, 'COMMENT_DELETED', 'Staff deleted a worklog entry'),
+(6, 'TICKET_MODIFIED', 'General ticket details modified')
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW();
 
 INSERT INTO ai.document_categories (id, name, description) OVERRIDING SYSTEM VALUE VALUES
@@ -246,7 +248,7 @@ INSERT INTO ticketing.staff (id, role) OVERRIDING SYSTEM VALUE VALUES
 ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role, updated_at = NOW();
 
 INSERT INTO vault.staff_pii (staff_id, username, hashed_password, full_name) VALUES
-(1, 'admin', 'pbkdf2:sha256:260000$mock_hash_1', 'System Administrator'),
+(1, 'admin', 'pbkdf2:sha256:260000$mock_hash_1', 'Jonas Kazlauskas'),
 (2, 'sara_op', 'pbkdf2:sha256:260000$mock_hash_2', 'Sara Operator'),
 (3, 'mike_op', 'pbkdf2:sha256:260000$mock_hash_3', 'Mike Dispatcher')
 ON CONFLICT (staff_id) DO UPDATE SET username = EXCLUDED.username, hashed_password = EXCLUDED.hashed_password, full_name = EXCLUDED.full_name, updated_at = NOW();

@@ -39,6 +39,7 @@ class HistorySchema(BaseModel):
     event_type_id: int
     created_at: datetime
     staff_id: Optional[int] = None
+    staff: Optional[StaffRead] = None
     event_type: Optional[HistoryEventTypeNested] = None
     event_payload: Optional[dict] = None
     model_config = ConfigDict(from_attributes=True)
@@ -82,8 +83,6 @@ class TicketUpdate(BaseModel):
     resolution_notes: Optional[str] = None
 
 
-class TicketAssignment(BaseModel):
-    assignee_id: int
 
 
 class TicketResolve(BaseModel):
@@ -141,11 +140,11 @@ class Ticket(BaseModel):
     created_at: datetime
     updated_at: datetime
     operator_id: Optional[int] = None
-    assignee_id: Optional[int] = None
     resolution_type_id: Optional[int] = None
     description_translated: Optional[str] = None
     ai_suggestion: Optional[str] = None
     resolution_notes: Optional[str] = None
+    source: str
     title: Optional[str] = None
     priority: Optional[PriorityLevel] = None
     status: Optional[TicketStatus] = None
@@ -154,7 +153,6 @@ class Ticket(BaseModel):
     vehicle: Optional[VehicleNested] = None
     driver: Optional[DriverNested] = None
     operator: Optional[StaffRead] = None
-    assignee: Optional[StaffRead] = None
     resolution_type: Optional[ResolutionTypeNested] = None
     comments: Optional[List[CommentSchema]] = []
     attachments: Optional[List[AttachmentSchema]] = []

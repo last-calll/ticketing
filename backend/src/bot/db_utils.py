@@ -229,7 +229,7 @@ def create_ticket_for_telegram(
             ai_suggestion=ai_suggestion,  # Passed seamlessly into schema validation
         )
 
-        new_ticket = Ticket(**ticket_payload.model_dump())
+        new_ticket = Ticket(**ticket_payload.model_dump(), source="TELEGRAM")
 
         db.add(new_ticket)
         db.flush()
@@ -241,13 +241,13 @@ def create_ticket_for_telegram(
             staff_id=None,
             event_type_id=event_type_id,
             event_payload={
-                "event": "ticket_created",
                 "vehicle_id": new_ticket.vehicle_id,
                 "driver_id": new_ticket.driver_id,
                 "ticket_category_id": new_ticket.ticket_category_id,
                 "priority_level_id": new_ticket.priority_level_id,
                 "status_id": new_ticket.status_id,
-                "ai_suggestion": ai_suggestion,  # Logs unified key inside JSONB history tracking
+                "ai_suggestion": new_ticket.ai_suggestion,
+                "source": new_ticket.source,
             },
         )
         db.add(history)
@@ -271,18 +271,6 @@ def add_ticket_attachments(ticket_id: int, driver_id: int, attachments: list[dic
                 file_type=att["file_type"]
             )
             db.add(new_att)
-        
-        event_type_id = get_history_event_type_id(db)
-        history = TicketHistory(
-            ticket_id=ticket_id,
-            staff_id=None,
-            event_type_id=event_type_id,
-            event_payload={
-                "event": "attachments_added",
-                "count": len(attachments)
-            }
-        )
-        db.add(history)
         db.commit()
 
 

@@ -24,6 +24,10 @@ class Staff(Base):
 
     pii = relationship("StaffPII", back_populates="staff", uselist=False)
 
+    @property
+    def full_name(self):
+        return self.pii.full_name if self.pii else None
+
 
 class StaffPII(Base):
     __tablename__ = "staff_pii"
@@ -53,6 +57,14 @@ class Driver(Base):
     )
 
     pii = relationship("DriverPII", back_populates="driver", uselist=False)
+
+    @property
+    def full_name(self):
+        return self.pii.full_name if self.pii else None
+
+    @property
+    def phone_number(self):
+        return self.pii.phone_number if self.pii else None
 
 
 class DriverPII(Base):

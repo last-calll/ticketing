@@ -22,11 +22,13 @@ function App() {
   const [statuses, setStatuses] = useState([]);
   const [languages, setLanguages] = useState([]);
   const [resolutionTypes, setResolutionTypes] = useState([]);
+  const [vehicles, setVehicles] = useState([]);
+  const [drivers, setDrivers] = useState([]);
+  const [staffList, setStaffList] = useState([]);
 
   // UI & Filter State
   const [searchTerm, setSearchTerm] = useState('');
-  const [history, setHistory] = useState([]);
-  const [historyTicketId, setHistoryTicketId] = useState('');
+  const [ticketHistories, setTicketHistories] = useState({});
   const [priorityFilter, setPriorityFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [unassignedFilter, setUnassignedFilter] = useState(false);
@@ -69,7 +71,6 @@ function App() {
     description_translated: '',
     ai_suggestion: '',
     resolution_notes: '',
-    assignee_id: '',
     operator_id: '',
   });
 
@@ -98,18 +99,30 @@ function App() {
     }
   };
 
-  const loadHistory = async (id) => {
+  const fetchTicketHistory = async (ticketId) => {
     try {
-      if (id) {
-        const res = await api.get(`/tickets/${id}/history`);
-        setHistory(res.data);
-      } else {
-        const res = await api.get('/ticket-history');
-        setHistory(res.data);
-      }
+      const res = await api.get(`/tickets/${ticketId}/history`);
+      setTicketHistories(prev => ({
+        ...prev,
+        [ticketId]: res.data
+      }));
     } catch (err) {
-      console.error('Error fetching history:', err);
-      setHistory([]);
+      console.error(`Error fetching history for ticket ${ticketId}:`, err);
+    }
+  };
+
+  const toggleDetails = async (ticketId) => {
+    if (expandedDetailsId === ticketId) {
+      setExpandedDetailsId(null);
+    } else {
+      setExpandedDetailsId(ticketId);
+      await fetchTicketHistory(ticketId);
+    }
+  };
+
+  const refreshTicketHistoryIfExpanded = (ticketId) => {
+    if (expandedDetailsId === ticketId) {
+      fetchTicketHistory(ticketId);
     }
   };
 
@@ -178,18 +191,24 @@ function App() {
 
   const fetchReferenceData = async () => {
     try {
-      const [catRes, prioRes, statRes, langRes, resTypeRes] = await Promise.all([
+      const [catRes, prioRes, statRes, langRes, resTypeRes, vehRes, drvRes, stfRes] = await Promise.all([
         api.get('/categories'),
         api.get('/priorities'),
         api.get('/statuses'),
         api.get('/languages'),
-        api.get('/resolution-types')
+        api.get('/resolution-types'),
+        api.get('/vehicles'),
+        api.get('/drivers'),
+        api.get('/staff')
       ]);
       setCategories(catRes.data);
       setPriorities(prioRes.data);
       setStatuses(statRes.data);
       setLanguages(langRes.data);
       setResolutionTypes(resTypeRes.data);
+      setVehicles(vehRes.data);
+      setDrivers(drvRes.data);
+      setStaffList(stfRes.data);
     } catch (err) {
       console.error('Error fetching reference data:', err);
     }
@@ -232,7 +251,6 @@ function App() {
   useEffect(() => {
     if (role === 'MANAGER') {
       fetchAnalytics();
-      loadHistory('');
       fetchSopDocuments();
       fetchDocumentCategories();
     }
@@ -274,6 +292,7 @@ function App() {
       });
       setComments([...comments, res.data]);
       setNewComment('');
+      refreshTicketHistoryIfExpanded(ticketId);
     } catch (err) {
       alert('Failed to add comment.');
     }
@@ -299,6 +318,7 @@ function App() {
       await api.delete(`/tickets/${ticketId}/comments/${commentId}`);
       setComments(comments.filter(c => c.id !== commentId));
       setTickets(tickets.map(t => t.id === ticketId ? { ...t, comments: (t.comments || []).filter(c => c.id !== commentId) } : t));
+      refreshTicketHistoryIfExpanded(ticketId);
     } catch (err) {
       alert('Failed to delete comment.');
     }
@@ -337,7 +357,6 @@ function App() {
       description_translated: t.description_translated || '',
       ai_suggestion: t.ai_suggestion || '',
       resolution_notes: t.resolution_notes || '',
-      assignee_id: t.assignee_id || '',
       operator_id: t.operator ? t.operator.id : '',
     });
     setIsEditModalOpen(true);
@@ -356,10 +375,6 @@ function App() {
 
       await api.patch(`/tickets/${editFormData.id}`, payload);
 
-      if (editFormData.assignee_id !== '') {
-        await api.patch(`/tickets/${editFormData.id}/assign`, { assignee_id: parseInt(editFormData.assignee_id) });
-      }
-
       if (editFormData.operator_id !== '') {
         await api.patch(`/tickets/${editFormData.id}/operator`, { operator_id: parseInt(editFormData.operator_id), staff_id: editFormData.staff_id });
       } else {
@@ -368,6 +383,7 @@ function App() {
 
       setIsEditModalOpen(false);
       refreshTickets();
+      refreshTicketHistoryIfExpanded(editFormData.id);
     } catch (err) {
       alert('Failed to update ticket: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
     }
@@ -392,6 +408,7 @@ function App() {
       });
       setIsResolveModalOpen(false);
       refreshTickets();
+      refreshTicketHistoryIfExpanded(resolveFormData.id);
     } catch (err) {
       alert('Failed to resolve ticket: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
     }
@@ -404,6 +421,7 @@ function App() {
         staff_id: 1
       });
       refreshTickets();
+      refreshTicketHistoryIfExpanded(ticketId);
     } catch (err) {
       alert('Failed to reopen ticket: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
     }
@@ -413,6 +431,7 @@ function App() {
     try {
       await api.patch(`/tickets/${ticketId}/operator`, { operator_id: 1, staff_id: 1 });
       refreshTickets();
+      refreshTicketHistoryIfExpanded(ticketId);
     } catch (err) {
       alert('Failed to claim ticket as operator: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
     }
@@ -422,6 +441,7 @@ function App() {
     try {
       await api.patch(`/tickets/${ticketId}/operator`, { operator_id: null, staff_id: 1 });
       refreshTickets();
+      refreshTicketHistoryIfExpanded(ticketId);
     } catch (err) {
       alert('Failed to drop/remove operator: ' + (err?.response?.data?.detail?.[0]?.msg || err.message));
     }
@@ -503,7 +523,7 @@ function App() {
           <button onClick={() => toggleComments(t.id)} className="btn-status">
             {expandedTicketId === t.id ? 'Hide Comments' : 'View Comments'}
           </button>
-          <button onClick={() => setExpandedDetailsId(expandedDetailsId === t.id ? null : t.id)} className="btn-status" style={{ background: '#4a90e2', color: 'white', border: 'none' }}>
+          <button onClick={() => toggleDetails(t.id)} className="btn-status" style={{ background: '#4a90e2', color: 'white', border: 'none' }}>
             {expandedDetailsId === t.id ? 'Hide Details' : 'View Details'}
           </button>
         </div>
@@ -522,6 +542,7 @@ function App() {
                   <div><strong>Priority:</strong> {t.priority ? t.priority.label : 'None'}</div>
                   <div><strong>Category:</strong> {t.category ? `${t.category.name}` : 'None'}</div>
                   <div><strong>Orig. Language:</strong> {t.original_message_lang ? t.original_message_lang.name : 'None'}</div>
+                  <div><strong>Source:</strong> {t.source === 'TELEGRAM' ? '📱 Telegram Bot' : '💻 Web Dashboard'}</div>
                 </div>
               </div>
 
@@ -533,7 +554,6 @@ function App() {
                   <div><strong>Driver:</strong> {t.driver ? t.driver.full_name : 'None'}</div>
                   <div><strong>Contact:</strong> {t.driver ? `${t.driver.phone_number || 'No Phone'}, TG: ${t.driver.telegram_chat_id}` : 'None'}</div>
                   <div><strong>Operator:</strong> {t.operator ? t.operator.full_name : 'Unassigned'}</div>
-                  <div><strong>Assignee:</strong> {t.assignee ? t.assignee.full_name : 'Unassigned'}</div>
                 </div>
               </div>
 
@@ -609,6 +629,224 @@ function App() {
                 </div>
               ) : (
                 <div style={{ color: '#64748b' }}>None</div>
+              )}
+            </div>
+
+            {/* Prettified History Timeline */}
+            <div style={{ marginTop: '20px', borderTop: '1px solid #e2e8f0', paddingTop: '15px' }}>
+              <h5 style={{ margin: '0 0 15px 0', color: '#475569', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                📜 Ticket History Timeline
+              </h5>
+              
+              {(!ticketHistories[t.id] || ticketHistories[t.id].length === 0) ? (
+                <div style={{ color: '#64748b', fontStyle: 'italic', fontSize: '0.9em' }}>No history records yet.</div>
+              ) : (
+                <div style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                  position: 'relative',
+                  paddingLeft: '20px',
+                  borderLeft: '2px solid #cbd5e1',
+                  marginLeft: '10px',
+                  marginTop: '10px'
+                }}>
+                  {ticketHistories[t.id].map((h) => {
+                    const eventName = h.event_type?.name || 'EVENT';
+                    const payload = h.event_payload || {};
+                    let title = eventName;
+                    let color = '#4a90e2'; // Default primary
+                    let bg = '#eff6ff';
+                    let border = '#bfdbfe';
+                    let icon = '📝';
+                    let description = null;
+
+                    if (eventName === 'TICKET_CREATED') {
+                      title = 'Ticket Created';
+                      color = '#3b82f6';
+                      bg = '#eff6ff';
+                      border = '#bfdbfe';
+                      icon = '🎫';
+                      
+                      // Resolve names safely
+                      const catName = categories.find(c => String(c.id) === String(payload.ticket_category_id))?.name || `Category #${payload.ticket_category_id}`;
+                      const prioLabel = priorities.find(p => String(p.id) === String(payload.priority_level_id))?.label || `Priority #${payload.priority_level_id}`;
+                      const statusName = statuses.find(s => String(s.id) === String(payload.status_id))?.name || `Status #${payload.status_id}`;
+                      
+                      const vehicleObj = vehicles.find(v => String(v.id) === String(payload.vehicle_id));
+                      const vehicleName = vehicleObj
+                        ? `${vehicleObj.license_plate} (${vehicleObj.make_model})`
+                        : `Vehicle #${payload.vehicle_id}`;
+                      
+                      const driverObj = drivers.find(d => String(d.id) === String(payload.driver_id));
+                      const driverName = driverObj?.full_name || `Driver #${payload.driver_id}`;
+                      
+                      description = (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '6px', fontSize: '0.85em' }}>
+                          <div><strong>Vehicle:</strong> {vehicleName}</div>
+                          <div><strong>Driver:</strong> {driverName}</div>
+                          <div><strong>Category:</strong> {catName}</div>
+                          <div><strong>Priority:</strong> {prioLabel}</div>
+                          <div><strong>Status:</strong> {statusName}</div>
+                          {payload.ai_suggestion && (
+                            <div style={{
+                              marginTop: '6px',
+                              padding: '8px',
+                              background: '#f0fdf4',
+                              border: '1px solid #bbf7d0',
+                              borderRadius: '4px',
+                              color: '#166534'
+                            }}>
+                              <strong>🤖 AI Suggestion:</strong> {payload.ai_suggestion}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    } else if (eventName === 'STATUS_CHANGED') {
+                      title = 'Status Changed';
+                      color = '#f59e0b';
+                      bg = '#fffbeb';
+                      border = '#fef3c7';
+                      icon = '🔄';
+ 
+                      if (payload.old_status_id !== undefined && payload.new_status_id !== undefined) {
+                        const oldName = statuses.find(s => String(s.id) === String(payload.old_status_id))?.name || `Status #${payload.old_status_id}`;
+                        const newName = statuses.find(s => String(s.id) === String(payload.new_status_id))?.name || `Status #${payload.new_status_id}`;
+                        description = (
+                          <div style={{ fontSize: '0.85em', marginTop: '4px' }}>
+                            Status transitioned from <span style={{ textDecoration: 'line-through', color: '#64748b' }}>{oldName}</span> to <strong>{newName}</strong>.
+                          </div>
+                        );
+                      }
+                    } else if (eventName === 'COMMENT_ADDED') {
+                      title = 'Comment Added';
+                      color = '#10b981';
+                      bg = '#f0fdf4';
+                      border = '#bbf7d0';
+                      icon = '💬';
+                      description = (
+                        <div style={{ fontSize: '0.9em', marginTop: '4px', fontStyle: 'italic', color: '#334155' }}>
+                          "{payload.body}"
+                        </div>
+                      );
+                    } else if (eventName === 'ASSIGNED') {
+                      title = 'Assigned Staff';
+                      color = '#8b5cf6';
+                      bg = '#f5f3ff';
+                      border = '#ddd6fe';
+                      icon = '👥';
+ 
+                      const fieldName = 'Operator';
+                      const oldStaffName = payload.old_staff_id ? (staffList.find(s => String(s.id) === String(payload.old_staff_id))?.full_name || `Staff #${payload.old_staff_id}`) : 'Unassigned';
+                      const newStaffName = payload.new_staff_id ? (staffList.find(s => String(s.id) === String(payload.new_staff_id))?.full_name || `Staff #${payload.new_staff_id}`) : 'Unassigned';
+                      
+                      description = (
+                        <div style={{ fontSize: '0.85em', marginTop: '4px' }}>
+                          {fieldName} changed from <strong>{oldStaffName}</strong> to <strong>{newStaffName}</strong>.
+                        </div>
+                      );
+                    } else if (eventName === 'COMMENT_DELETED') {
+                      title = 'Comment Deleted';
+                      color = '#ef4444';
+                      bg = '#fef2f2';
+                      border = '#fee2e2';
+                      icon = '🗑️';
+                      description = (
+                        <div style={{ fontSize: '0.85em', marginTop: '4px', color: '#991b1b' }}>
+                          Deleted comment #{payload.comment_id}: <span style={{ textDecoration: 'line-through' }}>"{payload.body}"</span>
+                        </div>
+                      );
+                    } else if (eventName === 'TICKET_MODIFIED') {
+                      title = 'Ticket Modified';
+                      color = '#64748b';
+                      bg = '#f8fafc';
+                      border = '#e2e8f0';
+                      icon = '📝';
+ 
+                      const updatesList = [];
+                      if (payload.updates) {
+                        Object.entries(payload.updates).forEach(([key, val]) => {
+                          let oldValStr = String(val.old);
+                          let newValStr = String(val.new);
+                          if (key === 'ticket_category_id') {
+                            oldValStr = categories.find(c => String(c.id) === String(val.old))?.name || `Category #${val.old}`;
+                            newValStr = categories.find(c => String(c.id) === String(val.new))?.name || `Category #${val.new}`;
+                          } else if (key === 'priority_level_id') {
+                            oldValStr = priorities.find(p => String(p.id) === String(val.old))?.label || `Priority #${val.old}`;
+                            newValStr = priorities.find(p => String(p.id) === String(val.new))?.label || `Priority #${val.new}`;
+                          } else if (key === 'status_id') {
+                            oldValStr = statuses.find(s => String(s.id) === String(val.old))?.name || `Status #${val.old}`;
+                            newValStr = statuses.find(s => String(s.id) === String(val.new))?.name || `Status #${val.new}`;
+                          } else if (key === 'vehicle_id') {
+                            const oldVeh = vehicles.find(v => String(v.id) === String(val.old));
+                            const newVeh = vehicles.find(v => String(v.id) === String(val.new));
+                            oldValStr = oldVeh ? `${oldVeh.license_plate} (${oldVeh.make_model})` : `Vehicle #${val.old}`;
+                            newValStr = newVeh ? `${newVeh.license_plate} (${newVeh.make_model})` : `Vehicle #${val.new}`;
+                          } else if (key === 'driver_id') {
+                            oldValStr = drivers.find(d => String(d.id) === String(val.old))?.full_name || `Driver #${val.old}`;
+                            newValStr = drivers.find(d => String(d.id) === String(val.new))?.full_name || `Driver #${val.new}`;
+                          } else if (key === 'operator_id') {
+                            oldValStr = val.old ? (staffList.find(s => String(s.id) === String(val.old))?.full_name || `Staff #${val.old}`) : 'Unassigned';
+                            newValStr = val.new ? (staffList.find(s => String(s.id) === String(val.new))?.full_name || `Staff #${val.new}`) : 'Unassigned';
+                          }
+                          const cleanKey = key.replace('_id', '').replace('_', ' ');
+                          updatesList.push(
+                            <div key={key}>
+                              Change <strong>{cleanKey}</strong> from <span style={{ textDecoration: 'line-through', color: '#64748b' }}>{oldValStr}</span> to <strong>{newValStr}</strong>
+                            </div>
+                          );
+                        });
+                      }
+
+                      description = (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.85em', marginTop: '4px' }}>
+                          {updatesList.length > 0 ? updatesList : 'No modifications detected.'}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div key={h.id} style={{
+                        position: 'relative',
+                        padding: '12px',
+                        background: bg,
+                        border: `1px solid ${border}`,
+                        borderRadius: '8px',
+                        boxShadow: '0 1px 2px rgba(0,0,0,0.02)'
+                      }}>
+                        {/* Timeline Node dot */}
+                        <div style={{
+                          position: 'absolute',
+                          left: '-26px',
+                          top: '14px',
+                          width: '10px',
+                          height: '10px',
+                          borderRadius: '50%',
+                          background: color,
+                          border: '2px solid #fff'
+                        }} />
+                        
+                        {/* Header */}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                          <span style={{ fontWeight: '700', color: color, fontSize: '0.9em' }}>
+                            {icon} {title}
+                          </span>
+                          <span style={{ fontSize: '0.75em', color: '#64748b' }}>
+                            {new Date(h.created_at).toLocaleString()}
+                          </span>
+                        </div>
+                        
+                        {/* Meta info */}
+                        <div style={{ fontSize: '0.75em', color: '#64748b', marginBottom: '6px' }}>
+                          Performed by: <strong>{h.staff?.full_name ? h.staff.full_name : (h.staff_id ? (staffList.find(s => String(s.id) === String(h.staff_id))?.full_name || `Staff #${h.staff_id}`) : 'System / Bot')}</strong>
+                        </div>
+
+                        {/* Description */}
+                        {description}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
           </div>
@@ -827,43 +1065,6 @@ function App() {
             </div>
           </div>
 
-          <div className="card" style={{ marginTop: '30px', padding: '25px', background: '#fff', borderRadius: '10px', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '15px' }}>
-              <h2 style={{ margin: 0, color: '#1e293b' }}>Ticket History Explorer</h2>
-              <div style={{ display: 'flex', gap: '10px' }}>
-                <input
-                  type="number"
-                  placeholder="Ticket ID (leave blank for all)..."
-                  value={historyTicketId}
-                  onChange={(e) => setHistoryTicketId(e.target.value)}
-                  style={{ ...inputStyle, width: '250px' }}
-                />
-                <button onClick={() => loadHistory(historyTicketId)} className="btn-status" style={{ background: '#3b82f6', color: 'white', padding: '10px 20px' }}>Load</button>
-                <button onClick={() => { setHistoryTicketId(''); loadHistory(''); }} className="btn-status" style={{ background: '#94a3b8', color: 'white', padding: '10px 20px' }}>Clear</button>
-              </div>
-            </div>
-
-            <div className="ticket-list" style={{ maxHeight: '500px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#f8fafc' }}>
-              {history.length === 0 ? (
-                <p style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>No history records found.</p>
-              ) : (
-                history.map(h => (
-                  <div key={h.id} className="ticket-item" style={{ padding: '15px', borderBottom: '1px solid #e2e8f0', margin: 0, borderRadius: 0, background: '#fff' }}>
-                    <div className="ticket-header" style={{ marginBottom: '8px' }}>
-                      <span className="ticket-title" style={{ fontSize: '1.1em', color: '#0f172a' }}>Ticket #{h.ticket_id} - {h.event_type?.name || 'EVENT'}</span>
-                    </div>
-                    <p className="ticket-meta" style={{ margin: '0 0 10px 0', color: '#64748b' }}><strong>Staff ID:</strong> {h.staff_id || 'System'}</p>
-                    <div className="ticket-desc">
-                      <pre style={{ margin: '0 0 10px 0', fontSize: '0.85em', background: '#f1f5f9', padding: '12px', overflowX: 'auto', borderRadius: '6px', color: '#334155', border: '1px solid #e2e8f0' }}>
-                        {JSON.stringify(h.event_payload, null, 2)}
-                      </pre>
-                      <small style={{ color: '#94a3b8' }}>{new Date(h.created_at).toLocaleString()}</small>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
         </section>
       )}
 
@@ -998,10 +1199,7 @@ function App() {
                     {priorities.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
                   </select>
                 </div>
-                <div>
-                  <label style={labelStyle}>Assignee ID:</label>
-                  <input type="number" style={inputStyle} placeholder="Leave blank for no change" value={editFormData.assignee_id} onChange={(e) => setEditFormData({ ...editFormData, assignee_id: e.target.value })} />
-                </div>
+
                 <div>
                   <label style={labelStyle}>Operator ID:</label>
                   <input type="number" style={inputStyle} placeholder="Leave blank to drop" value={editFormData.operator_id} onChange={(e) => setEditFormData({ ...editFormData, operator_id: e.target.value })} />
