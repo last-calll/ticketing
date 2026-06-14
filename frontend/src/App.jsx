@@ -546,6 +546,7 @@ function App() {
 
                     const isImage = a.file_type && a.file_type.startsWith('image/');
                     const isVideo = a.file_type && a.file_type.startsWith('video/');
+                    const isAudio = a.file_type && (a.file_type.startsWith('audio/') || a.file_name.endsWith('.ogg') || a.file_name.endsWith('.mp3') || a.file_name.endsWith('.wav'));
 
                     return (
                       <div key={a.id} style={{ display: 'flex', flexDirection: 'column', gap: '5px', padding: '10px', border: '1px solid #e2e8f0', borderRadius: '6px', background: '#f8fafc', width: '200px' }}>
@@ -555,9 +556,17 @@ function App() {
                           </a>
                         ) : isVideo ? (
                           <video src={s3Url} controls style={{ width: '100%', height: '120px', borderRadius: '4px', backgroundColor: '#000' }} />
+                        ) : isAudio ? (
+                          <div style={{ width: '100%', height: '120px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#e2e8f0', borderRadius: '4px', padding: '5px' }}>
+                            <span style={{ fontSize: '0.85em', color: '#475569', marginBottom: '8px', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', width: '100%', textAlign: 'center' }} title={a.file_name}>🎵 Audio</span>
+                            <audio src={s3Url} controls style={{ width: '100%', height: '32px' }} />
+                            <a href={s3Url} target="_blank" rel="noreferrer" download style={{ fontSize: '0.75em', marginTop: '6px', color: '#3b82f6', textDecoration: 'underline' }}>Download</a>
+                          </div>
                         ) : (
-                          <div style={{ width: '100%', height: '120px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#e2e8f0', borderRadius: '4px', color: '#475569' }}>
-                            📄 Document
+                          <div style={{ width: '100%', height: '120px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#e2e8f0', borderRadius: '4px', padding: '10px' }}>
+                            <span style={{ fontSize: '1.5em' }}>📄</span>
+                            <span style={{ fontSize: '0.8em', color: '#475569', margin: '4px 0', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', width: '100%', textAlign: 'center' }} title={a.file_name}>{a.file_name}</span>
+                            <a href={s3Url} target="_blank" rel="noreferrer" download style={{ fontSize: '0.75em', color: '#3b82f6', textDecoration: 'underline' }}>Download</a>
                           </div>
                         )}
                       </div>
