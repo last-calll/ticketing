@@ -6,7 +6,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove
 
-from src.bot.ai_service import AIService, get_ai_response
+from src.bot.ai_service import AIService
 from src.bot.db_utils import (
     create_ticket_for_telegram,
     find_vehicle_id,
@@ -829,12 +829,11 @@ def format_ticket_details(ticket: dict) -> str:
     return text_blob
 
 
-# AI Chat Handler (Only triggers if NOT in a ticket-creation state)
+# Fallback Handler (Only triggers if NOT in a ticket-creation state)
 @router.message(StateFilter(None), F.text, ~F.text.in_(["✏️ Report Issue", "🔍 Check Status"]))
 async def handle_chat(message: Message, state: FSMContext):
     if message.text.startswith("/"):
         return
 
-    await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
-    ai_answer = await get_ai_response(message.text)
-    await message.answer(ai_answer)
+    await message.answer("I didn't quite get that. Let's create a new issue report instead.")
+    await start_creation(message, state)
