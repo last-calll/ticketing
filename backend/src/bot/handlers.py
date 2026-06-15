@@ -913,13 +913,29 @@ def format_ticket_details(ticket: dict) -> str:
     status_upper = ticket.get("status", "CREATED").upper()
     emoji = status_emoji.get(status_upper, "⚪")
     
+    if status_upper == "RESOLVED":
+        text_blob = (
+            f"{emoji} <b>Status:</b> {ticket.get('status', 'Unknown')}\n"
+            f"<b>Category:</b> {ticket.get('category', 'N/A')}\n"
+            f"<b>Vehicle:</b> {ticket.get('vehicle', 'N/A')}\n"
+            f"<b>Created at:</b> {ticket.get('created_at', 'N/A')}\n\n"
+            "<b>Resolution Details:</b>\n"
+        )
+        if ticket.get("resolution_type"):
+            text_blob += f"<b>Resolution Type:</b> {ticket['resolution_type']}\n"
+        if ticket.get("resolved_at"):
+            text_blob += f"<b>Resolved at:</b> {ticket['resolved_at']}\n"
+        if ticket.get("resolution_notes"):
+            text_blob += f"<b>Notes:</b> {ticket['resolution_notes']}\n"
+        return text_blob
+
     text_blob = (
         f"{emoji} <b>Status:</b> {ticket.get('status', 'Unknown')}\n"
         f"<b>Category:</b> {ticket.get('category', 'N/A')}\n"
         f"<b>Vehicle:</b> {ticket.get('vehicle', 'N/A')}\n"
         f"<b>Title:</b> {ticket.get('title', 'N/A')}\n"
         f"<b>Description:</b> {ticket.get('description', 'N/A')}\n"
-        f"<b>Created:</b> {ticket.get('created_at', 'N/A')}\n"
+        f"<b>Created at:</b> {ticket.get('created_at', 'N/A')}\n"
     )
     
     # Updated text layout extraction targeting unified property key
@@ -930,8 +946,17 @@ def format_ticket_details(ticket: dict) -> str:
     if comments:
         text_blob += "\n<b>Comments / Updates:</b>\n"
         for comment in comments:
-            text_blob += f"<b>{comment['author']}</b> ({comment['created_at']}):\n<i>{comment['body']}</i>\n\n"
+            text_blob += f"<b>{comment['author']}</b> ({comment['created_at']}): <i>{comment['body']}</i>\n\n"
             
+    if ticket.get("resolution_type") or ticket.get("resolution_notes"):
+        text_blob += "\n<b>Resolution Details:</b>\n"
+        if ticket.get("resolution_type"):
+            text_blob += f"<b>Resolution Type:</b> {ticket['resolution_type']}\n"
+        if ticket.get("resolved_at"):
+            text_blob += f"<b>Resolved at:</b> {ticket['resolved_at']}\n"
+        if ticket.get("resolution_notes"):
+            text_blob += f"<b>Notes:</b> {ticket['resolution_notes']}\n"
+
     return text_blob
 
 

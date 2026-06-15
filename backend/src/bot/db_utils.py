@@ -378,6 +378,14 @@ def get_ticket_details(ticket_id: int, telegram_chat_id: str) -> Optional[dict]:
                 "created_at": time_str
             })
         
+        # Resolve timezone for resolved_at if timezone-aware
+        resolved_time_str = None
+        if ticket.resolved_at:
+            tz = ticket.resolved_at.tzname() if ticket.resolved_at.tzinfo else "UTC"
+            if not tz:
+                tz = "UTC"
+            resolved_time_str = ticket.resolved_at.strftime(f"%Y-%m-%d %H:%M {tz}").strip()
+
         return {
             "id": ticket.id,
             "title": ticket.title or "N/A",
@@ -389,6 +397,9 @@ def get_ticket_details(ticket_id: int, telegram_chat_id: str) -> Optional[dict]:
             "priority": ticket.priority_level.code if ticket.priority_level else "N/A",
             "ai_suggestion": getattr(ticket, "ai_suggestion", None),  # Direct attribute lookup mapping
             "comments": comments_list,
+            "resolution_type": ticket.resolution_type.name if ticket.resolution_type else None,
+            "resolution_notes": ticket.resolution_notes,
+            "resolved_at": resolved_time_str,
         }
 
 
