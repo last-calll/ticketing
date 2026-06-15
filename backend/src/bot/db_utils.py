@@ -360,8 +360,6 @@ def get_ticket_details(ticket_id: int, telegram_chat_id: str) -> Optional[dict]:
         comments_list = []
         for c in comments:
             author_name = "Staff"
-            if c.staff:
-                author_name = c.staff.full_name or f"Staff #{c.staff.id}"
             
             # Format timestamp with timezone
             if c.created_at:

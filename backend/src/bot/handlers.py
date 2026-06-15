@@ -701,7 +701,7 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
                 [voice_attachment]
             )
 
-        success_response = f"Issue reported successfully! (ID: {ticket_id})"
+        success_response = f'Issue "{title}" reported successfully!'
         if ai_suggestion:
             success_response += f"\n\n<b>Reminder SOP Action Plan:</b>\n{ai_suggestion}"
 
@@ -791,7 +791,7 @@ async def finalize_ticket(message: Message, state: FSMContext):
             await _process_ticket_media(message.bot, ticket_id, driver_id, media_ids)
 
         await message.answer(
-            f"Issue reported successfully!\nIssue ID: {ticket_id}",
+            f'Issue "{auto_title}" reported successfully!',
             reply_markup=ReplyKeyboardRemove(),
         )
         
@@ -915,6 +915,7 @@ def format_ticket_details(ticket: dict) -> str:
     
     if status_upper == "RESOLVED":
         text_blob = (
+            f"<b>Title:</b> {ticket.get('title', 'N/A')}\n"
             f"{emoji} <b>Status:</b> {ticket.get('status', 'Unknown')}\n"
             f"<b>Category:</b> {ticket.get('category', 'N/A')}\n"
             f"<b>Vehicle:</b> {ticket.get('vehicle', 'N/A')}\n"

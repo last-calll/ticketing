@@ -43,6 +43,9 @@ from src.schemas import (
     StaffRead,
     RAGUploadResponse,
     RAGDocumentResponse,
+)
+from src.telegram_notifier import notify_driver_status_change
+from src.schemas import (
     AISuggestionRequest,
     AISuggestionResponse,
 )
@@ -117,9 +120,11 @@ async def auto_assign_tickets():
                     operators = db.query(Staff).filter(Staff.role == 'OPERATOR').all()
                     if operators:
                         assigned_event_id = get_event_type_id(db, 'ASSIGNED')
+                        assigned_ticket_ids = []
                         for ticket in unclaimed_tickets:
                             chosen_op = random.choice(operators)
                             ticket.operator_id = chosen_op.id
+                            assigned_ticket_ids.append(ticket.id)
                             
                             history = TicketHistory(
                                 ticket_id=ticket.id,
@@ -132,6 +137,8 @@ async def auto_assign_tickets():
                             )
                             db.add(history)
                         db.commit()
+                        for ticket_id in assigned_ticket_ids:
+                            asyncio.create_task(notify_driver_status_change(ticket_id))
         except Exception as e:
             print(f"Auto-assign task error: {e}")
 
@@ -397,7 +404,12 @@ def get_ticket(ticket_id: int, db: Session = Depends(get_db)):
 
 
 @app.patch("/tickets/{ticket_id}", response_model=TicketSchema)
-def update_ticket(ticket_id: int, data: TicketUpdate, db: Session = Depends(get_db)):
+def update_ticket(
+    ticket_id: int,
+    data: TicketUpdate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db)
+):
     ticket = (
         db.query(Ticket)
         .options(*TICKET_LOAD_OPTIONS)
@@ -428,12 +440,19 @@ def update_ticket(ticket_id: int, data: TicketUpdate, db: Session = Depends(get_
     
     db.commit()
     db.refresh(ticket)
+
+    if "status_id" in updates:
+        background_tasks.add_task(notify_driver_status_change, ticket.id)
+
     return _prepare_ticket_response(ticket)
 
 
 @app.patch("/tickets/{ticket_id}/status")
 def update_ticket_status(
-    ticket_id: int, data: TicketStatusUpdate, db: Session = Depends(get_db)
+    ticket_id: int,
+    data: TicketStatusUpdate,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db)
 ):
     ticket = (
         db.query(Ticket)
@@ -470,6 +489,8 @@ def update_ticket_status(
     db.add(history)
     db.commit()
     db.refresh(ticket)
+
+    background_tasks.add_task(notify_driver_status_change, ticket.id)
 
     return _prepare_ticket_response(ticket)
 
@@ -531,7 +552,12 @@ def update_ticket_operator(
 
 
 @app.patch("/tickets/{ticket_id}/resolve", response_model=TicketSchema)
-def resolve_ticket(ticket_id: int, data: TicketResolve, db: Session = Depends(get_db)):
+def resolve_ticket(
+    ticket_id: int,
+    data: TicketResolve,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db)
+):
     ticket = (
         db.query(Ticket)
         .filter(Ticket.id == ticket_id, Ticket.is_active.is_(True))
@@ -564,6 +590,8 @@ def resolve_ticket(ticket_id: int, data: TicketResolve, db: Session = Depends(ge
     db.add(history)
     db.commit()
     db.refresh(ticket)
+
+    background_tasks.add_task(notify_driver_status_change, ticket.id)
 
     # Reload relationships for nested schema formatting
     return _prepare_ticket_response(
