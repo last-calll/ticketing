@@ -13,6 +13,7 @@ from src.models import (
     PriorityLevel,
     Language,
     HistoryEventType,
+    Comment,
 )
 from src.models.attachment import Attachment
 from src.schemas.ticket import TicketCreate
@@ -327,7 +328,7 @@ def get_user_tickets(telegram_chat_id: str) -> list:
             result.append({
                 "id": ticket.id,
                 "status": status.name,
-                "title": ticket.original_message.split("\n")[0] if ticket.original_message else "N/A"
+                "title": ticket.title or "N/A"
             })
         
         return result
@@ -348,22 +349,46 @@ def get_ticket_details(ticket_id: int, telegram_chat_id: str) -> Optional[dict]:
         
         if not ticket:
             return None
+            
+        comments = (
+            db.query(Comment)
+            .filter(Comment.ticket_id == ticket_id, Comment.is_active.is_(True))
+            .order_by(Comment.created_at.asc())
+            .all()
+        )
         
-        # Parse the original message
-        message_lines = ticket.original_message.split("\n")
-        title = message_lines[0].replace("Title: ", "") if len(message_lines) > 0 else "N/A"
-        description = message_lines[1].replace("Description: ", "") if len(message_lines) > 1 else "N/A"
+        comments_list = []
+        for c in comments:
+            author_name = "Staff"
+            if c.staff:
+                author_name = c.staff.full_name or f"Staff #{c.staff.id}"
+            
+            # Format timestamp with timezone
+            if c.created_at:
+                tz = c.created_at.tzname() if c.created_at.tzinfo else "UTC"
+                if not tz:
+                    tz = "UTC"
+                time_str = c.created_at.strftime(f"%Y-%m-%d %H:%M {tz}").strip()
+            else:
+                time_str = "N/A"
+                
+            comments_list.append({
+                "author": author_name,
+                "body": c.body,
+                "created_at": time_str
+            })
         
         return {
             "id": ticket.id,
-            "title": title,
-            "description": description,
+            "title": ticket.title or "N/A",
+            "description": ticket.description or "N/A",
             "status": ticket.status.name if ticket.status else "Unknown",
             "category": ticket.ticket_category.name if ticket.ticket_category else "N/A",
             "vehicle": f"{ticket.vehicle.license_plate} ({ticket.vehicle.make_model})" if ticket.vehicle else "N/A",
             "created_at": ticket.created_at.strftime("%Y-%m-%d %H:%M") if ticket.created_at else "N/A",
             "priority": ticket.priority_level.code if ticket.priority_level else "N/A",
             "ai_suggestion": getattr(ticket, "ai_suggestion", None),  # Direct attribute lookup mapping
+            "comments": comments_list,
         }
 
 

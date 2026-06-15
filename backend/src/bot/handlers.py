@@ -926,6 +926,12 @@ def format_ticket_details(ticket: dict) -> str:
     if ticket.get("ai_suggestion"):
         text_blob += f"\n<b>AI SOP Solution Plan:</b>\n<i>{ticket['ai_suggestion']}</i>\n"
         
+    comments = ticket.get("comments", [])
+    if comments:
+        text_blob += "\n<b>Comments / Updates:</b>\n"
+        for comment in comments:
+            text_blob += f"<b>{comment['author']}</b> ({comment['created_at']}):\n<i>{comment['body']}</i>\n\n"
+            
     return text_blob
 
 
