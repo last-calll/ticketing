@@ -430,13 +430,42 @@ def update_ticket(
             setattr(ticket, key, value)
 
     if updates:
-        history = TicketHistory(
-            ticket_id=ticket.id,
-            staff_id=data.staff_id,
-            event_type_id=get_event_type_id(db, "TICKET_MODIFIED"),
-            event_payload={"updates": updates},
-        )
-        db.add(history)
+        if "status_id" in updates:
+            history_status = TicketHistory(
+                ticket_id=ticket.id,
+                staff_id=data.staff_id,
+                event_type_id=get_event_type_id(db, "STATUS_CHANGED"),
+                event_payload={
+                    "old_status_id": updates["status_id"]["old"],
+                    "new_status_id": updates["status_id"]["new"],
+                },
+            )
+            db.add(history_status)
+
+        if "operator_id" in updates:
+            history_assigned = TicketHistory(
+                ticket_id=ticket.id,
+                staff_id=data.staff_id,
+                event_type_id=get_event_type_id(db, "ASSIGNED"),
+                event_payload={
+                    "field": "operator_id",
+                    "old_staff_id": updates["operator_id"]["old"],
+                    "new_staff_id": updates["operator_id"]["new"],
+                },
+            )
+            db.add(history_assigned)
+
+        other_updates = {
+            k: v for k, v in updates.items() if k not in ("status_id", "operator_id")
+        }
+        if other_updates:
+            history_modified = TicketHistory(
+                ticket_id=ticket.id,
+                staff_id=data.staff_id,
+                event_type_id=get_event_type_id(db, "TICKET_MODIFIED"),
+                event_payload={"updates": other_updates},
+            )
+            db.add(history_modified)
     
     db.commit()
     db.refresh(ticket)
@@ -532,6 +561,7 @@ def update_ticket_operator(
         old_operator = ticket.operator_id
         ticket.operator_id = operator_id
 
+    if updates:
         history = TicketHistory(
             ticket_id=ticket_id,
             staff_id=staff_id,
@@ -650,7 +680,7 @@ def get_ticket_history(
             joinedload(TicketHistory.staff).joinedload(Staff.pii)
         )
         .filter(TicketHistory.ticket_id == ticket_id)
-        .order_by(TicketHistory.created_at.desc())
+        .order_by(TicketHistory.created_at.asc(), TicketHistory.id.asc())
         .offset(skip)
         .limit(limit)
         .all()
