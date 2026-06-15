@@ -573,7 +573,7 @@ function App() {
           <span className="ticket-title" title={t.title}>{shortTitle}</span>
           <div className="header-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
 
-            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === currentUserId) ? (
+            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === currentUserId) && currentStatus !== 'RESOLVED' && currentStatus !== 'CLOSED' ? (
               <select
                 value={t.status?.id || ''}
                 onChange={(e) => handleStatusChange(t.id, e.target.value)}
@@ -588,14 +588,14 @@ function App() {
             {role.toUpperCase() !== 'MANAGER' && !t.operator && currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
               <button onClick={() => handleClaimOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#8b5cf6', color: 'white', border: 'none' }}>Claim Operator</button>
             )}
-            {role.toUpperCase() !== 'MANAGER' && t.operator && t.operator.id === currentUserId && (
+            {role.toUpperCase() !== 'MANAGER' && t.operator && t.operator.id === currentUserId && currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
               <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none', whiteSpace: 'nowrap' }}>Drop Ticket</button>
             )}
-            {role.toUpperCase() === 'MANAGER' && t.operator && (
+            {role.toUpperCase() === 'MANAGER' && t.operator && currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
               <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none', whiteSpace: 'nowrap' }}>Remove Operator</button>
             )}
 
-            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === currentUserId) && (
+            {(role.toUpperCase() === 'MANAGER' || t.operator?.id === currentUserId) && currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
               <button onClick={() => openEditModal(t)} className="btn-status" style={{ marginLeft: '10px' }}>Edit</button>
             )}
 
@@ -606,7 +606,7 @@ function App() {
               <button onClick={() => handleReopenTicket(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#f5a623', color: 'white', border: 'none' }}>Unresolve</button>
             )}
 
-            {role.toUpperCase() === 'MANAGER' && (
+            {role.toUpperCase() === 'MANAGER' && currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
               <button onClick={() => handleDelete(t.id)} className="btn-delete" style={{ marginLeft: '5px' }}>Delete</button>
             )}
           </div>
@@ -1196,17 +1196,10 @@ function App() {
           </div>
         </div>
 
-        {role.toUpperCase() === 'OPERATOR' && (myTickets.length > 0 || myCompletedTickets.length > 0) && (
+        {role.toUpperCase() === 'OPERATOR' && myTickets.length > 0 && (
           <div className="my-activity-zone" style={{ marginBottom: '20px' }}>
             <h3 className="zone-label" style={{ color: '#8b5cf6' }}>My Activity</h3>
-            {myTickets.length > 0 && <div className="ticket-list">{myTickets.map(renderTicketCard)}</div>}
-
-            {myCompletedTickets.length > 0 && (
-              <div style={{ marginTop: myTickets.length > 0 ? '20px' : '0' }}>
-                <h4 style={{ color: '#8b5cf6', marginBottom: '10px' }}>My Resolved Tasks</h4>
-                <div className="ticket-list" style={{ opacity: 0.7 }}>{myCompletedTickets.map(renderTicketCard)}</div>
-              </div>
-            )}
+            <div className="ticket-list">{myTickets.map(renderTicketCard)}</div>
           </div>
         )}
 
@@ -1223,6 +1216,13 @@ function App() {
             {regularTickets.slice((currentPage - 1) * TICKETS_PER_PAGE, currentPage * TICKETS_PER_PAGE).map(renderTicketCard)}
           </div>
         </div>
+
+        {role.toUpperCase() === 'OPERATOR' && myCompletedTickets.length > 0 && (
+          <div className="my-completed-zone" style={{ marginBottom: '20px', marginTop: '30px' }}>
+            <h3 className="zone-label" style={{ color: '#8b5cf6' }}>My Resolved Tasks</h3>
+            <div className="ticket-list" style={{ opacity: 0.7 }}>{myCompletedTickets.map(renderTicketCard)}</div>
+          </div>
+        )}
 
         {generalCompletedTickets.length > 0 && (
           <div className="completed-zone" style={{ opacity: 0.7, marginTop: '30px' }}>

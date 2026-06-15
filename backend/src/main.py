@@ -561,7 +561,6 @@ def update_ticket_operator(
         old_operator = ticket.operator_id
         ticket.operator_id = operator_id
 
-    if updates:
         history = TicketHistory(
             ticket_id=ticket_id,
             staff_id=staff_id,
