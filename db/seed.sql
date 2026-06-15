@@ -273,14 +273,15 @@ ON CONFLICT (driver_id) DO UPDATE SET full_name = EXCLUDED.full_name, phone_numb
 
 INSERT INTO ticketing.tickets (id, vehicle_id, driver_id, operator_id, ticket_category_id, priority_level_id, status_id, original_message_lang_id, title, description, original_message) OVERRIDING SYSTEM VALUE VALUES
 (1, 1, 1, 2, 1, 4, 3, 1, 'Engine overheating', 'Engine overheating on highway M1', 'Engine overheating on highway M1'),
-(2, 2, 2, NULL, 2, 2, 1, 4, 'Problema su dokumentais', 'Problema su dokumentais pasienyje', 'Problema su dokumentais pasienyje')
+(2, 2, 2, NULL, 2, 2, 1, 4, 'Problem with documents', 'Problem with documents at the border', 'Problema su dokumentais pasienyje')
 ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description, original_message = EXCLUDED.original_message;
 
 INSERT INTO ticketing.ticket_history (id, ticket_id, staff_id, event_type_id, event_payload) OVERRIDING SYSTEM VALUE VALUES
-(1, 1, NULL, 1, '{"info": "Initial report from Telegram"}'),
-(2, 1, 2, 2, '{"old_status": 1, "new_status": 2}'),
-(3, 2, NULL, 1, '{"info": "Initial report from Telegram"}')
-ON CONFLICT (id) DO UPDATE SET event_payload = EXCLUDED.event_payload;
+(1, 1, NULL, 1, '{"vehicle_id": 1, "driver_id": 1, "ticket_category_id": 1, "priority_level_id": 4, "status_id": 1, "ai_suggestion": null, "source": "TELEGRAM"}'),
+(2, 1, 2, 2, '{"old_status_id": 1, "new_status_id": 3}'),
+(3, 2, NULL, 1, '{"vehicle_id": 2, "driver_id": 2, "ticket_category_id": 2, "priority_level_id": 2, "status_id": 1, "ai_suggestion": null, "source": "TELEGRAM"}'),
+(4, 1, 2, 4, '{"field": "operator_id", "old_staff_id": null, "new_staff_id": 2}')
+ON CONFLICT (id) DO UPDATE SET event_payload = EXCLUDED.event_payload, staff_id = EXCLUDED.staff_id, event_type_id = EXCLUDED.event_type_id;
 
 INSERT INTO ticketing.comments (id, ticket_id, staff_id, body) OVERRIDING SYSTEM VALUE VALUES
 (1, 1, 2, 'Contacted the nearest service station. Waiting for a tow truck.'),
