@@ -271,22 +271,61 @@ INSERT INTO vault.drivers_pii (driver_id, full_name, phone_number) VALUES
 (3, 'Ivan Ivanenko', '+380123456789')
 ON CONFLICT (driver_id) DO UPDATE SET full_name = EXCLUDED.full_name, phone_number = EXCLUDED.phone_number, updated_at = NOW();
 
-INSERT INTO ticketing.tickets (id, vehicle_id, driver_id, operator_id, ticket_category_id, priority_level_id, status_id, original_message_lang_id, title, description, original_message) OVERRIDING SYSTEM VALUE VALUES
-(1, 1, 1, 2, 1, 4, 3, 1, 'Engine overheating', 'Engine overheating on highway M1', 'Engine overheating on highway M1'),
-(2, 2, 2, NULL, 2, 2, 1, 4, 'Problem with documents', 'Problem with documents at the border', 'Problema su dokumentais pasienyje')
-ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description, original_message = EXCLUDED.original_message;
+INSERT INTO ticketing.tickets (id, vehicle_id, driver_id, operator_id, ticket_category_id, priority_level_id, status_id, resolution_type_id, original_message_lang_id, title, description, original_message, resolution_notes, source, created_at, updated_at, resolved_at) OVERRIDING SYSTEM VALUE VALUES
+(1, 1, 1, 2, 1, 2, 6, 1, 1, 'Trailer brake air leak', 'Driver reported a loud hissing sound coming from the trailer brakes during pre-trip inspection. Brakes slow to release.', 'Loud hissing sound from trailer brakes during pre-trip. Brakes slow to release.', 'Dispatched mobile service unit. Replaced leaking air line coupling hose on the trailer chassis. Brake system pressure restored.', 'TELEGRAM', '2026-04-05 08:30:00+00', '2026-04-05 14:15:00+00', '2026-04-05 14:15:00+00'),
+(2, 2, 2, 3, 2, 3, 6, 4, 1, 'Missing CMR consignment note', 'Driver arrived at the border checkpoint and found that the CMR consignment note is missing from the document package.', 'Missing CMR consignment note from document package at border checkpoint.', 'Emailed a copy of the CMR consignment note to the customs agent office at the border. Border agent approved electronic copy and driver proceeded.', 'TELEGRAM', '2026-04-18 10:00:00+00', '2026-04-18 11:30:00+00', '2026-04-18 11:30:00+00'),
+(3, 3, 3, 2, 1, 4, 6, 2, 1, 'Alternator failure', 'Battery charging warning light illuminated on dashboard, followed by low voltage warnings. Truck is stopped at a rest area.', 'Alternator failure, low voltage warning light is on. Stopped at rest area.', 'Towed vehicle to Scania service center. Replaced the faulty alternator and installed new battery pack. Truck cleared for transit.', 'TELEGRAM', '2026-05-12 14:00:00+00', '2026-05-13 09:00:00+00', '2026-05-13 09:00:00+00'),
+(4, 1, 1, 2, 3, 1, 6, 4, 1, 'Road closure on highway A2', 'Major accident closed highway A2 near junction 15. Driver requires detour routing.', 'Road closure on A2 near junction 15. Detour needed.', 'Routed driver via highway B5 detour. Added 45 minutes to transit time. Customer notified of minor delay.', 'TELEGRAM', '2026-06-02 07:00:00+00', '2026-06-02 12:45:00+00', '2026-06-02 12:45:00+00'),
+(5, 2, 2, 2, 1, 3, 3, NULL, 1, 'Coolant warning light', 'Dashboard coolant temperature warning light illuminated. Temperature gauge reading abnormally high. Driver is stopped at fuel station.', 'Coolant temperature warning light illuminated. Gauge reading high. Stopped at fuel station.', NULL, 'TELEGRAM', '2026-06-12 09:30:00+00', '2026-06-12 10:00:00+00', NULL),
+(6, 3, 3, NULL, 4, 2, 1, NULL, 1, 'AdBlue quality warning', 'Driver reports AdBlue quality check warning message on dashboard. System indicates engine restart will be disabled in 500 km.', 'AdBlue warning on dash. Restart disabled in 500 km.', NULL, 'TELEGRAM', '2026-06-14 16:20:00+00', '2026-06-14 16:20:00+00', NULL)
+ON CONFLICT (id) DO UPDATE SET 
+    vehicle_id = EXCLUDED.vehicle_id,
+    driver_id = EXCLUDED.driver_id,
+    operator_id = EXCLUDED.operator_id,
+    ticket_category_id = EXCLUDED.ticket_category_id,
+    priority_level_id = EXCLUDED.priority_level_id,
+    status_id = EXCLUDED.status_id,
+    resolution_type_id = EXCLUDED.resolution_type_id,
+    original_message_lang_id = EXCLUDED.original_message_lang_id,
+    title = EXCLUDED.title, 
+    description = EXCLUDED.description, 
+    original_message = EXCLUDED.original_message,
+    resolution_notes = EXCLUDED.resolution_notes,
+    source = EXCLUDED.source,
+    created_at = EXCLUDED.created_at,
+    updated_at = EXCLUDED.updated_at,
+    resolved_at = EXCLUDED.resolved_at;
 
-INSERT INTO ticketing.ticket_history (id, ticket_id, staff_id, event_type_id, event_payload) OVERRIDING SYSTEM VALUE VALUES
-(1, 1, NULL, 1, '{"vehicle_id": 1, "driver_id": 1, "ticket_category_id": 1, "priority_level_id": 4, "status_id": 1, "ai_suggestion": null, "source": "TELEGRAM"}'),
-(2, 1, 2, 2, '{"old_status_id": 1, "new_status_id": 3}'),
-(3, 2, NULL, 1, '{"vehicle_id": 2, "driver_id": 2, "ticket_category_id": 2, "priority_level_id": 2, "status_id": 1, "ai_suggestion": null, "source": "TELEGRAM"}'),
-(4, 1, 2, 4, '{"field": "operator_id", "old_staff_id": null, "new_staff_id": 2}')
-ON CONFLICT (id) DO UPDATE SET event_payload = EXCLUDED.event_payload, staff_id = EXCLUDED.staff_id, event_type_id = EXCLUDED.event_type_id;
+INSERT INTO ticketing.ticket_history (id, ticket_id, staff_id, event_type_id, event_payload, created_at) OVERRIDING SYSTEM VALUE VALUES
+(1, 1, NULL, 1, '{"vehicle_id": 1, "driver_id": 1, "ticket_category_id": 1, "priority_level_id": 2, "status_id": 1, "ai_suggestion": null, "source": "TELEGRAM"}', '2026-04-05 08:30:00+00'),
+(2, 1, 2, 4, '{"field": "operator_id", "old_staff_id": null, "new_staff_id": 2}', '2026-04-05 08:35:00+00'),
+(3, 1, 2, 2, '{"old_status_id": 1, "new_status_id": 3}', '2026-04-05 08:35:00+00'),
+(4, 1, 2, 2, '{"old_status_id": 3, "new_status_id": 6}', '2026-04-05 14:15:00+00'),
+(5, 2, NULL, 1, '{"vehicle_id": 2, "driver_id": 2, "ticket_category_id": 2, "priority_level_id": 3, "status_id": 1, "ai_suggestion": null, "source": "TELEGRAM"}', '2026-04-18 10:00:00+00'),
+(6, 2, 3, 4, '{"field": "operator_id", "old_staff_id": null, "new_staff_id": 3}', '2026-04-18 10:05:00+00'),
+(7, 2, 3, 2, '{"old_status_id": 1, "new_status_id": 3}', '2026-04-18 10:05:00+00'),
+(8, 2, 3, 2, '{"old_status_id": 3, "new_status_id": 6}', '2026-04-18 11:30:00+00'),
+(9, 3, NULL, 1, '{"vehicle_id": 3, "driver_id": 3, "ticket_category_id": 1, "priority_level_id": 4, "status_id": 1, "ai_suggestion": null, "source": "TELEGRAM"}', '2026-05-12 14:00:00+00'),
+(10, 3, 2, 4, '{"field": "operator_id", "old_staff_id": null, "new_staff_id": 2}', '2026-05-12 14:10:00+00'),
+(11, 3, 2, 2, '{"old_status_id": 1, "new_status_id": 3}', '2026-05-12 14:10:00+00'),
+(12, 3, 2, 2, '{"old_status_id": 3, "new_status_id": 6}', '2026-05-13 09:00:00+00'),
+(13, 4, NULL, 1, '{"vehicle_id": 1, "driver_id": 1, "ticket_category_id": 3, "priority_level_id": 1, "status_id": 1, "ai_suggestion": null, "source": "TELEGRAM"}', '2026-06-02 07:00:00+00'),
+(14, 4, 2, 4, '{"field": "operator_id", "old_staff_id": null, "new_staff_id": 2}', '2026-06-02 07:05:00+00'),
+(15, 4, 2, 2, '{"old_status_id": 1, "new_status_id": 3}', '2026-06-02 07:05:00+00'),
+(16, 4, 2, 2, '{"old_status_id": 3, "new_status_id": 6}', '2026-06-02 12:45:00+00'),
+(17, 5, NULL, 1, '{"vehicle_id": 2, "driver_id": 2, "ticket_category_id": 1, "priority_level_id": 3, "status_id": 1, "ai_suggestion": null, "source": "TELEGRAM"}', '2026-06-12 09:30:00+00'),
+(18, 5, 2, 4, '{"field": "operator_id", "old_staff_id": null, "new_staff_id": 2}', '2026-06-12 09:40:00+00'),
+(19, 5, 2, 2, '{"old_status_id": 1, "new_status_id": 3}', '2026-06-12 09:40:00+00'),
+(20, 6, NULL, 1, '{"vehicle_id": 3, "driver_id": 3, "ticket_category_id": 4, "priority_level_id": 2, "status_id": 1, "ai_suggestion": null, "source": "TELEGRAM"}', '2026-06-14 16:20:00+00')
+ON CONFLICT (id) DO UPDATE SET event_payload = EXCLUDED.event_payload, staff_id = EXCLUDED.staff_id, event_type_id = EXCLUDED.event_type_id, created_at = EXCLUDED.created_at;
 
-INSERT INTO ticketing.comments (id, ticket_id, staff_id, body) OVERRIDING SYSTEM VALUE VALUES
-(1, 1, 2, 'Contacted the nearest service station. Waiting for a tow truck.'),
-(2, 1, 3, 'Tow truck is on the way. ETA 30 mins.')
-ON CONFLICT (id) DO UPDATE SET body = EXCLUDED.body;
+INSERT INTO ticketing.comments (id, ticket_id, staff_id, body, created_at) OVERRIDING SYSTEM VALUE VALUES
+(1, 1, 2, 'Driver reported air leak near rear axle. Mobile unit dispatched.', '2026-04-05 09:00:00+00'),
+(2, 1, 1, 'Mobile service has arrived at the truck location.', '2026-04-05 13:30:00+00'),
+(3, 2, 3, 'Requested electronic copy of CMR document from dispatcher.', '2026-04-18 10:15:00+00'),
+(4, 3, 2, 'Towing service is being coordinated.', '2026-05-12 14:30:00+00'),
+(5, 5, 2, 'Instructed driver to let engine cool down and check coolant level.', '2026-06-12 10:00:00+00')
+ON CONFLICT (id) DO UPDATE SET staff_id = EXCLUDED.staff_id, body = EXCLUDED.body, created_at = EXCLUDED.created_at;
 
 -- Reset Identity Sequences
 SELECT setval(pg_get_serial_sequence('ticketing.ticket_statuses', 'id'), coalesce(max(id), 1)) FROM ticketing.ticket_statuses;

@@ -810,18 +810,18 @@ function App() {
                       color = '#10b981';
                       bg = '#f0fdf4';
                       border = '#bbf7d0';
-                      icon = '💬';
+                      icon = '';
                       description = (
                         <div style={{ fontSize: '0.9em', marginTop: '4px', fontStyle: 'italic', color: '#334155' }}>
                           "{payload.body}"
                         </div>
                       );
                     } else if (eventName === 'ASSIGNED') {
-                      title = 'AI Suggestion Generated';
+                      title = 'Operator Assigned';
                       color = '#8b5cf6';
                       bg = '#f5f3ff';
                       border = '#ddd6fe';
-                      icon = '👥';
+                      icon = '';
 
                       const fieldName = 'Operator';
                       const oldStaffName = payload.old_staff_id ? (staffList.find(s => String(s.id) === String(payload.old_staff_id))?.full_name || `Staff #${payload.old_staff_id}`) : 'Unassigned';
@@ -829,7 +829,7 @@ function App() {
 
                       description = (
                         <div style={{ fontSize: '0.85em', marginTop: '4px' }}>
-                          {fieldName} changed from <strong>{oldStaffName}</strong> to <strong>{newStaffName}</strong>.
+                          {fieldName} changed from <span style={{ textDecoration: 'line-through', color: '#64748b' }}>{oldStaffName}</span> to <strong>{newStaffName}</strong>.
                         </div>
                       );
                     } else if (eventName === 'COMMENT_DELETED') {
@@ -837,7 +837,7 @@ function App() {
                       color = '#ef4444';
                       bg = '#fef2f2';
                       border = '#fee2e2';
-                      icon = '🗑️';
+                      icon = '';
                       description = (
                         <div style={{ fontSize: '0.85em', marginTop: '4px', color: '#991b1b' }}>
                           Deleted comment #{payload.comment_id}: <span style={{ textDecoration: 'line-through' }}>"{payload.body}"</span>
