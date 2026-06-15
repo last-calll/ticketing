@@ -1,4 +1,12 @@
 # src/bot/prompts.py
+from pydantic import BaseModel, Field
+
+class TicketAnalysis(BaseModel):
+    ticket_category_id: int = Field(description="The matching database ID for the category")
+    priority_level_id: int = Field(description="The matching database ID for the priority level")
+    title: str = Field(description="A short summary title between 5 to 10 words")
+    description: str = Field(description="A clear, professional summary of the issue translated to English if necessary")
+
 
 ISSUE_ANALYSIS_PROMPT = """
 You are a logistics support assistant. 
@@ -52,7 +60,8 @@ PRIORITIES:
 Return ONLY a JSON object with exactly these fields:
 - ticket_category_id (int)
 - priority_level_id (int)
-- title (string)
+- title (string) - A clear, summarized title of the issue translated to English if necessary.
+- description (string) - A clear, detailed summary of the issue translated to English if necessary. Do not mention anything not stated by the driver.
 
 Do not include any additional text, explanation, or markdown formatting around the JSON object.
 """
@@ -75,6 +84,3 @@ Using only the official company SOP guidelines above, write clear, step-by-step 
 
 Return only the solution text, with no extra formatting.
 """
-
-DIRECT_RESPONSE_PROMPT = """Answer this user message directly and concisely:
-{text}"""

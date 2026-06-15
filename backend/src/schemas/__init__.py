@@ -4,13 +4,15 @@ from .ticket import (
     TicketStatusUpdate,
     TicketUpdate,
     TicketResolve,
-    TicketAssignment,
     CommentSchema,
     CommentCreate,
     CommentUpdate,
     HistorySchema,
     AttachmentSchema,
     DriverNested,
+    VehicleNested,
+    AISuggestionRequest,
+    AISuggestionResponse,
 )
 from .user import DriverCreate, StaffRead
 from .category import Category
@@ -24,7 +26,6 @@ __all__ = [
     "Ticket",
     "TicketCreate",
     "TicketUpdate",
-    "TicketAssignment",
     "TicketResolve",
     "TicketStatusUpdate",
     "CommentSchema",
@@ -34,6 +35,7 @@ __all__ = [
     "AttachmentSchema",
     "DriverCreate",
     "DriverNested",
+    "VehicleNested",
     "StaffRead",
     "Category",
     "TicketCategory",
@@ -41,4 +43,6 @@ __all__ = [
     "AnalyticsSummary",
     "RAGUploadResponse",
     "RAGDocumentResponse",
+    "AISuggestionRequest",
+    "AISuggestionResponse",
 ]
