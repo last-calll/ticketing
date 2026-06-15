@@ -183,18 +183,6 @@ def find_vehicle_id(text: str, db: Optional[Session] = None) -> Optional[int]:
             vehicle = query_vehicle(session)
 
     return vehicle.id if vehicle else None
-
-def find_vehicle_by_id(vehicle_id: int, db: Optional[Session] = None) -> Optional[Vehicle]:
-    def query(session: Session) -> Optional[Vehicle]:
-        return session.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
-    
-    if db is not None:
-        return query(db)
-    else:
-        with SessionLocal() as session:
-            return query(session)
-
-
 def find_vehicle_by_id(vehicle_id: int, db: Optional[Session] = None) -> Optional[Vehicle]:
     def query(session: Session) -> Optional[Vehicle]:
         return session.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
