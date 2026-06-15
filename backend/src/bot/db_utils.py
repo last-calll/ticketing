@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from src.database import SessionLocal
 from src.models import (
     Driver,
+    DriverPII,
     Vehicle,
     Ticket,
     TicketHistory,
@@ -12,6 +13,7 @@ from src.models import (
     PriorityLevel,
     Language,
     HistoryEventType,
+    Comment,
 )
 from src.models.attachment import Attachment
 from src.schemas.ticket import TicketCreate
@@ -30,6 +32,14 @@ def get_or_create_driver(chat_id: str, db: Session) -> Driver:
 
     driver = Driver(telegram_chat_id=chat_id)
     db.add(driver)
+    db.flush()
+
+    pii = DriverPII(
+        driver_id=driver.id,
+        full_name=f"Driver #{driver.id}",
+        phone_number=""
+    )
+    db.add(pii)
     db.commit()
     db.refresh(driver)
     return driver
@@ -183,8 +193,6 @@ def find_vehicle_id(text: str, db: Optional[Session] = None) -> Optional[int]:
             vehicle = query_vehicle(session)
 
     return vehicle.id if vehicle else None
-
-
 def find_vehicle_by_id(vehicle_id: int, db: Optional[Session] = None) -> Optional[Vehicle]:
     def query(session: Session) -> Optional[Vehicle]:
         return session.query(Vehicle).filter(Vehicle.id == vehicle_id).first()
@@ -320,7 +328,7 @@ def get_user_tickets(telegram_chat_id: str) -> list:
             result.append({
                 "id": ticket.id,
                 "status": status.name,
-                "title": ticket.original_message.split("\n")[0] if ticket.original_message else "N/A"
+                "title": ticket.title or "N/A"
             })
         
         return result
@@ -341,20 +349,60 @@ def get_ticket_details(ticket_id: int, telegram_chat_id: str) -> Optional[dict]:
         
         if not ticket:
             return None
+            
+        comments = (
+            db.query(Comment)
+            .filter(Comment.ticket_id == ticket_id, Comment.is_active.is_(True))
+            .order_by(Comment.created_at.asc())
+            .all()
+        )
         
-        # Parse the original message
-        message_lines = ticket.original_message.split("\n")
-        title = message_lines[0].replace("Title: ", "") if len(message_lines) > 0 else "N/A"
-        description = message_lines[1].replace("Description: ", "") if len(message_lines) > 1 else "N/A"
+        comments_list = []
+        for c in comments:
+            author_name = "Staff"
+            
+            # Format timestamp with timezone
+            if c.created_at:
+                tz = c.created_at.tzname() if c.created_at.tzinfo else "UTC"
+                if not tz:
+                    tz = "UTC"
+                time_str = c.created_at.strftime(f"%Y-%m-%d %H:%M {tz}").strip()
+            else:
+                time_str = "N/A"
+                
+            comments_list.append({
+                "author": author_name,
+                "body": c.body,
+                "created_at": time_str
+            })
         
+        # Resolve timezone for resolved_at if timezone-aware
+        resolved_time_str = None
+        if ticket.resolved_at:
+            tz = ticket.resolved_at.tzname() if ticket.resolved_at.tzinfo else "UTC"
+            if not tz:
+                tz = "UTC"
+            resolved_time_str = ticket.resolved_at.strftime(f"%Y-%m-%d %H:%M {tz}").strip()
+
         return {
             "id": ticket.id,
-            "title": title,
-            "description": description,
+            "title": ticket.title or "N/A",
+            "description": ticket.description or "N/A",
             "status": ticket.status.name if ticket.status else "Unknown",
             "category": ticket.ticket_category.name if ticket.ticket_category else "N/A",
             "vehicle": f"{ticket.vehicle.license_plate} ({ticket.vehicle.make_model})" if ticket.vehicle else "N/A",
             "created_at": ticket.created_at.strftime("%Y-%m-%d %H:%M") if ticket.created_at else "N/A",
             "priority": ticket.priority_level.code if ticket.priority_level else "N/A",
             "ai_suggestion": getattr(ticket, "ai_suggestion", None),  # Direct attribute lookup mapping
+            "comments": comments_list,
+            "resolution_type": ticket.resolution_type.name if ticket.resolution_type else None,
+            "resolution_notes": ticket.resolution_notes,
+            "resolved_at": resolved_time_str,
         }
+
+
+def get_driver_name_or_create(telegram_chat_id: str) -> str:
+    """Get the driver's name, or register them dynamically if they don't exist"""
+    with SessionLocal() as db:
+        driver = get_or_create_driver(telegram_chat_id, db)
+        return driver.full_name or f"Driver #{driver.id}"

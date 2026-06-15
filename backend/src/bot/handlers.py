@@ -6,7 +6,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove
 
-from src.bot.ai_service import AIService, get_ai_response
+from src.bot.ai_service import AIService
 from src.bot.db_utils import (
     create_ticket_for_telegram,
     find_vehicle_id,
@@ -17,6 +17,7 @@ from src.bot.db_utils import (
     get_ticket_details,
     get_ai_lookup_data,
     add_ticket_attachments,
+    get_driver_name_or_create,
 )
 from src.s3_utils import upload_file_to_s3
 
@@ -60,6 +61,7 @@ async def clear_state_preserving_ai_mode(state: FSMContext):
 # Define FSM States
 class TicketForm(StatesGroup):
     waiting_for_mode = State()
+    waiting_for_ai_desc_mode = State()
     waiting_for_title = State()
     waiting_for_description = State()
     waiting_for_vehicle = State()
@@ -78,15 +80,19 @@ class TicketForm(StatesGroup):
 async def cmd_start(message: Message, state: FSMContext):
     await state.clear()
     keyboard = build_main_menu()
+    driver_name = await asyncio.to_thread(get_driver_name_or_create, str(message.chat.id))
     await message.answer(
-        "Hello! I'm your Logistics Assistant.\n\n"
+        f"Hello, {driver_name}! I'm your Logistics Assistant.\n\n"
+        f"Please note that this is just a demo, and your name is <b>{driver_name}</b>.\n\n"
         "Click the button below to report an issue or check its status.",
         reply_markup=keyboard,
+        parse_mode="HTML",
     )
 
 
 @router.message(F.text == "❌ Cancel", StateFilter(
     TicketForm.waiting_for_mode,
+    TicketForm.waiting_for_ai_desc_mode,
     TicketForm.waiting_for_vehicle,
     TicketForm.waiting_for_category,
     TicketForm.waiting_for_title,
@@ -113,19 +119,22 @@ async def start_creation(message: Message, state: FSMContext):
     await state.clear()
     await state.set_state(TicketForm.waiting_for_mode)
     kb = [
-        [KeyboardButton(text="🤖 AI Mode"), KeyboardButton(text="✍️ Manual Mode")],
+        [KeyboardButton(text="🎤 Speak/Type (AI)"), KeyboardButton(text="📋 Fill Form (Manual)")],
         [KeyboardButton(text="❌ Cancel")]
     ]
     keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
     await message.answer(
-        "How would you like to report your issue?",
+        "How would you like to report your issue?\n\n"
+        "🎤 <b>Speak/Type (AI)</b>: Send a voice note or type your issue in a single message, and the AI will fill out the details.\n\n"
+        "📋 <b>Fill Form (Manual)</b>: Type the details yourself step-by-step.",
         reply_markup=keyboard,
+        parse_mode="HTML",
     )
 
 
-@router.message(TicketForm.waiting_for_mode, F.text.in_(["🤖 AI Mode", "✍️ Manual Mode"]))
+@router.message(TicketForm.waiting_for_mode, F.text.in_(["🎤 Speak/Type (AI)", "📋 Fill Form (Manual)"]))
 async def process_mode(message: Message, state: FSMContext):
-    ai_mode = (message.text == "🤖 AI Mode")
+    ai_mode = (message.text == "🎤 Speak/Type (AI)")
     await state.update_data(ai_mode=ai_mode)
     await state.set_state(TicketForm.waiting_for_vehicle)
     
@@ -152,12 +161,12 @@ async def process_description(message: Message, state: FSMContext):
     await state.set_state(TicketForm.waiting_for_media)
 
     kb = [
-        [KeyboardButton(text="✅ Done (No Media)")],
+        [KeyboardButton(text="⏭️ Skip Photos/Videos")],
         [KeyboardButton(text="❌ Cancel")]
     ]
     keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
     await message.answer(
-        "Got it. Optional: send photos or videos. Click 'Done' when finished.",
+        "Got it. Optional: send photos or videos. Click 'Skip Photos/Videos' when finished.",
         reply_markup=keyboard,
     )
 
@@ -165,8 +174,8 @@ async def process_description(message: Message, state: FSMContext):
 @router.message(TicketForm.waiting_for_description, F.voice)
 async def reject_manual_voice_description(message: Message, state: FSMContext):
     await message.answer(
-        "Voice messages are only supported in AI Mode. "
-        "Please type your description or cancel and report an issue in AI Mode."
+        "Voice messages are only supported in Speak/Type (AI) Mode. "
+        "Please type your description or cancel and report the issue using Speak/Type (AI) Mode."
     )
 
 
@@ -192,11 +201,18 @@ async def process_vehicle(message: Message, state: FSMContext):
     print(f"[AI FLOW] process_vehicle vehicle_id={vehicle_id} ai_mode={ai_mode} state={await state.get_state()}")
 
     if ai_mode:
-        await state.set_state(TicketForm.waiting_for_ai_description)
-        keyboard = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="❌ Cancel")]], resize_keyboard=True)
+        await state.set_state(TicketForm.waiting_for_ai_desc_mode)
+        kb = [
+            [KeyboardButton(text="🎤 Speak (Voice)"), KeyboardButton(text="✍️ Type (Text)")],
+            [KeyboardButton(text="❌ Cancel")]
+        ]
+        keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
         await message.answer(
-            "Please describe your issue in one message (e.g., 'The front left tire is flat on my truck, it's urgent!').",
+            "How would you like to describe your issue?\n\n"
+            "🎤 <b>Speak (Voice)</b>: Send a voice message explaining the problem.\n"
+            "✍️ <b>Type (Text)</b>: Type your description manually.",
             reply_markup=keyboard,
+            parse_mode="HTML",
         )
         return
 
@@ -209,6 +225,39 @@ async def process_vehicle(message: Message, state: FSMContext):
         "Choose a category for this issue:",
         reply_markup=keyboard
     )
+
+
+@router.message(TicketForm.waiting_for_ai_desc_mode, F.text.in_(["🎤 Speak (Voice)", "✍️ Type (Text)"]))
+async def process_ai_desc_mode(message: Message, state: FSMContext):
+    desc_type = "voice" if message.text == "🎤 Speak (Voice)" else "text"
+    await state.update_data(desc_type=desc_type)
+    await state.set_state(TicketForm.waiting_for_ai_description)
+    
+    if desc_type == "voice":
+        kb = [
+            [KeyboardButton(text="✍️ Switch to Typing")],
+            [KeyboardButton(text="❌ Cancel")]
+        ]
+        keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+        await message.answer(
+            "Please record and send a voice message describing the issue.\n"
+            "Hold the microphone button on your screen and talk.\n\n"
+            "<i>Example: 'The front left tire is flat on my truck, it's urgent!'</i>",
+            reply_markup=keyboard,
+            parse_mode="HTML",
+        )
+    else:
+        kb = [
+            [KeyboardButton(text="🎤 Switch to Speaking")],
+            [KeyboardButton(text="❌ Cancel")]
+        ]
+        keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+        await message.answer(
+            "Please type your issue description in a single message.\n\n"
+            "<i>Example: 'The front left tire is flat on my truck, it's urgent!'</i>",
+            reply_markup=keyboard,
+            parse_mode="HTML",
+        )
 
 
 @router.message(TicketForm.waiting_for_category, F.text)
@@ -229,10 +278,9 @@ async def process_category(message: Message, state: FSMContext):
 
     await state.update_data(ticket_category_id=category_id, ticket_category_name=category_text)
     await state.set_state(TicketForm.waiting_for_description)
-    keyboard = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="❌ Cancel")]], resize_keyboard=True)
     await message.answer(
         "Great. Now please describe the problem in detail:",
-        reply_markup=keyboard,
+        reply_markup=ReplyKeyboardRemove(),
     )
 
 
@@ -328,6 +376,34 @@ async def _analyze_and_preview_ai_description(message: Message, state: FSMContex
 @router.message(TicketForm.waiting_for_ai_description, F.text)
 async def process_ai_description(message: Message, state: FSMContext):
     issue_text = message.text.strip()
+    if issue_text == "✍️ Switch to Typing":
+        await state.update_data(desc_type="text")
+        kb = [
+            [KeyboardButton(text="🎤 Switch to Speaking")],
+            [KeyboardButton(text="❌ Cancel")]
+        ]
+        keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+        await message.answer(
+            "Switched to typing mode.\n\n"
+            "Please type your issue description in a single message.",
+            reply_markup=keyboard,
+        )
+        return
+        
+    if issue_text == "🎤 Switch to Speaking":
+        await state.update_data(desc_type="voice")
+        kb = [
+            [KeyboardButton(text="✍️ Switch to Typing")],
+            [KeyboardButton(text="❌ Cancel")]
+        ]
+        keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+        await message.answer(
+            "Switched to speaking mode.\n\n"
+            "Please hold the microphone button and record a voice message describing the issue.",
+            reply_markup=keyboard,
+        )
+        return
+
     if not issue_text:
         await message.answer(
             "Please describe your issue in one message so I can extract the right category, priority, and title."
@@ -338,11 +414,19 @@ async def process_ai_description(message: Message, state: FSMContext):
 
 @router.message(TicketForm.waiting_for_ai_description, F.voice)
 async def process_ai_voice_description(message: Message, state: FSMContext):
+    await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
     await message.answer("Processing your voice message, please wait...")
     
     voice = message.voice
     file_id = voice.file_id
     
+    # Generate keyboard for errors and switching
+    kb = [
+        [KeyboardButton(text="✍️ Switch to Typing")],
+        [KeyboardButton(text="❌ Cancel")]
+    ]
+    keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+
     try:
         file = await message.bot.get_file(file_id)
         file_io = io.BytesIO()
@@ -350,11 +434,15 @@ async def process_ai_voice_description(message: Message, state: FSMContext):
         voice_bytes = file_io.getvalue()
     except Exception as exc:
         print(f"[AI Voice] Failed to download voice message: {exc}")
-        await message.answer("Failed to download your voice message. Please try sending it again or typing your description.")
+        await message.answer(
+            "Failed to download your voice message. Please try speaking clearly, resending the voice message, or click '✍️ Switch to Typing' below to type instead.",
+            reply_markup=keyboard
+        )
         return
     
     # 1. Transcribe
     try:
+        await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
         from src.bot.gladia_service import transcribe_audio_bytes
         transcript = await transcribe_audio_bytes(voice_bytes)
         print(f"[AI Voice] Transcribed: {transcript}")
@@ -362,14 +450,21 @@ async def process_ai_voice_description(message: Message, state: FSMContext):
         import traceback
         print(f"[AI Voice] Transcription failed: {exc}")
         traceback.print_exc()
-        await message.answer("Sorry, I couldn't transcribe your voice message. Please try speaking clearly, resending the voice message, or typing your description.")
+        await message.answer(
+            "Sorry, I couldn't transcribe your voice message. Please try speaking clearly, resending the voice message, or click '✍️ Switch to Typing' below to type instead.",
+            reply_markup=keyboard
+        )
         return
         
     if not transcript:
-        await message.answer("I couldn't hear any text in that voice message. Please try speaking clearly, resending the voice message, or typing your description.")
+        await message.answer(
+            "I couldn't hear any text in that voice message. Please try speaking clearly, resending the voice message, or click '✍️ Switch to Typing' below to type instead.",
+            reply_markup=keyboard
+        )
         return
         
-    await message.answer(f"<b>Transcribed Description:</b>\n<i>{transcript}</i>", parse_mode="HTML")
+    await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
+    await message.answer(f"<b>Here is what I heard:</b>\n<i>{transcript}</i>", parse_mode="HTML")
     
     # 2. Upload voice file to S3 as attachment
     original_name = file.file_path.split("/")[-1] if file.file_path else f"voice_{file_id}.ogg"
@@ -411,14 +506,14 @@ async def confirm_ai_ticket(message: Message, state: FSMContext):
     await state.set_state(TicketForm.waiting_for_ai_media)
     
     kb = [
-        [KeyboardButton(text="⏭️ Skip Media")],
+        [KeyboardButton(text="⏭️ Skip Photos/Videos")],
         [KeyboardButton(text="❌ Cancel")]
     ]
     keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
     
     await message.answer(
         "Extraction confirmed!\n\n"
-        "Attach any photos/videos or click 'Skip Media' to finish.",
+        "Attach any photos/videos or click 'Skip Photos/Videos' to finish.",
         reply_markup=keyboard,
     )
 
@@ -429,7 +524,8 @@ async def edit_ai_ticket(message: Message, state: FSMContext):
     await state.set_state(TicketForm.waiting_for_ai_edit_category)
     
     category_buttons = await asyncio.to_thread(get_category_buttons)
-    keyboard = ReplyKeyboardMarkup(keyboard=category_buttons, resize_keyboard=True)
+    kb = [[KeyboardButton(text="Keep Current Category")]] + category_buttons
+    keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
     
     await message.answer(
         "Current category selected. Choose a different one or keep it:",
@@ -441,42 +537,45 @@ async def edit_ai_ticket(message: Message, state: FSMContext):
 async def edit_ai_category(message: Message, state: FSMContext):
     """Handle category edit in AI flow"""
     category_text = message.text.strip()
-    category_id = await asyncio.to_thread(find_category_id, category_text)
+    if category_text != "Keep Current Category":
+        category_id = await asyncio.to_thread(find_category_id, category_text)
 
-    if not category_id:
-        category_buttons = await asyncio.to_thread(get_category_buttons)
-        keyboard = ReplyKeyboardMarkup(keyboard=category_buttons, resize_keyboard=True)
-        await message.answer(
-            "I couldn't match that category. Please select from the options:",
-            reply_markup=keyboard,
-        )
-        return
+        if not category_id:
+            category_buttons = await asyncio.to_thread(get_category_buttons)
+            kb = [[KeyboardButton(text="Keep Current Category")]] + category_buttons
+            keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+            await message.answer(
+                "I couldn't match that category. Please select from the options:",
+                reply_markup=keyboard,
+            )
+            return
 
-    await state.update_data(ai_extracted_category_id=category_id)
+        await state.update_data(ai_extracted_category_id=category_id)
+        
     await state.set_state(TicketForm.waiting_for_ai_edit_title)
     await message.answer(
-        "Now edit the title (or press 'Done' to keep the AI-generated one):",
-        reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Done with title")]], resize_keyboard=True),
+        "Now edit the title (or press 'Keep Current Title' to keep the AI-generated one):",
+        reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Keep Current Title")]], resize_keyboard=True),
     )
 
 
 @router.message(TicketForm.waiting_for_ai_edit_title, F.text)
 async def edit_ai_title(message: Message, state: FSMContext):
     """Handle title edit in AI flow"""
-    if message.text != "Done with title":
+    if message.text != "Keep Current Title":
         await state.update_data(ai_extracted_title=message.text.strip())
     
     await state.set_state(TicketForm.waiting_for_ai_edit_description)
     await message.answer(
-        "Now edit the description (or press 'Done' to keep the original):",
-        reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Done with description")]], resize_keyboard=True),
+        "Now edit the description (or press 'Keep Current Description' to keep the original):",
+        reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Keep Current Description")]], resize_keyboard=True),
     )
 
 
 @router.message(TicketForm.waiting_for_ai_edit_description, F.text)
 async def edit_ai_description(message: Message, state: FSMContext):
     """Handle description edit in AI flow"""
-    if message.text != "Done with description":
+    if message.text != "Keep Current Description":
         await state.update_data(ai_extracted_description=message.text.strip())
     
     # Now show the preview again with edited data
@@ -549,17 +648,17 @@ async def handle_ai_media(message: Message, state: FSMContext):
     await state.update_data(media_ids=media_list)
     
     kb = [
-        [KeyboardButton(text="✅ Finish Media")],
+        [KeyboardButton(text="✅ Finish Photos/Videos")],
         [KeyboardButton(text="❌ Cancel")]
     ]
     keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
     await message.answer(
-        f"Attached {len(media_list)} file(s). Send more or click 'Finish Media'.",
+        f"Attached {len(media_list)} file(s). Send more or click 'Finish Photos/Videos'.",
         reply_markup=keyboard
     )
 
 
-@router.message(TicketForm.waiting_for_ai_media, F.text.in_(["⏭️ Skip Media", "✅ Finish Media"]))
+@router.message(TicketForm.waiting_for_ai_media, F.text.in_(["⏭️ Skip Photos/Videos", "✅ Finish Photos/Videos"]))
 async def finalize_ai_ticket(message: Message, state: FSMContext):
     """Finalize AI ticket and return to main menu"""
     user_data = await state.get_data()
@@ -590,7 +689,7 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
         media_ids = user_data.get("media_ids", [])
         
         if media_ids:
-            await message.answer("Uploading your media, please wait...")
+            await message.answer("Uploading your photos/videos, please wait...")
             await _process_ticket_media(message.bot, ticket_id, driver_id, media_ids)
 
         voice_attachment = user_data.get("voice_attachment")
@@ -602,7 +701,7 @@ async def finalize_ai_ticket(message: Message, state: FSMContext):
                 [voice_attachment]
             )
 
-        success_response = f"Issue reported successfully! (ID: {ticket_id})"
+        success_response = f'Issue "{title}" reported successfully!'
         if ai_suggestion:
             success_response += f"\n\n<b>Reminder SOP Action Plan:</b>\n{ai_suggestion}"
 
@@ -639,17 +738,17 @@ async def handle_media(message: Message, state: FSMContext):
     await state.update_data(media_ids=media_list)
     
     kb = [
-        [KeyboardButton(text="✅ Finish Media")],
+        [KeyboardButton(text="✅ Finish Photos/Videos")],
         [KeyboardButton(text="❌ Cancel")]
     ]
     keyboard = ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
     await message.answer(
-        f"Attached {len(media_list)} file(s). Send more or click 'Finish Media'.",
+        f"Attached {len(media_list)} file(s). Send more or click 'Finish Photos/Videos'.",
         reply_markup=keyboard
     )
 
 
-@router.message(TicketForm.waiting_for_media, F.text.in_(["✅ Done (No Media)", "✅ Finish Media"]))
+@router.message(TicketForm.waiting_for_media, F.text.in_(["⏭️ Skip Photos/Videos", "✅ Finish Photos/Videos"]))
 async def finalize_ticket(message: Message, state: FSMContext):
     user_data = await state.get_data()
     description = user_data.get("description")
@@ -672,6 +771,8 @@ async def finalize_ticket(message: Message, state: FSMContext):
         license_plate = vehicle_obj.license_plate if vehicle_obj else f"Vehicle {vehicle_id}"
         auto_title = f"{license_plate} - {ticket_category_name}"
 
+
+
         result = await asyncio.to_thread(
             create_ticket_for_telegram,
             auto_title,
@@ -686,11 +787,11 @@ async def finalize_ticket(message: Message, state: FSMContext):
         media_ids = user_data.get("media_ids", [])
         
         if media_ids:
-            await message.answer("Uploading your media, please wait...")
+            await message.answer("Uploading your photos/videos, please wait...")
             await _process_ticket_media(message.bot, ticket_id, driver_id, media_ids)
 
         await message.answer(
-            f"Issue reported successfully!\nIssue ID: {ticket_id}",
+            f'Issue "{auto_title}" reported successfully!',
             reply_markup=ReplyKeyboardRemove(),
         )
         
@@ -812,28 +913,59 @@ def format_ticket_details(ticket: dict) -> str:
     status_upper = ticket.get("status", "CREATED").upper()
     emoji = status_emoji.get(status_upper, "⚪")
     
+    if status_upper == "RESOLVED":
+        text_blob = (
+            f"<b>Title:</b> {ticket.get('title', 'N/A')}\n"
+            f"{emoji} <b>Status:</b> {ticket.get('status', 'Unknown')}\n"
+            f"<b>Category:</b> {ticket.get('category', 'N/A')}\n"
+            f"<b>Vehicle:</b> {ticket.get('vehicle', 'N/A')}\n"
+            f"<b>Created at:</b> {ticket.get('created_at', 'N/A')}\n\n"
+            "<b>Resolution Details:</b>\n"
+        )
+        if ticket.get("resolution_type"):
+            text_blob += f"<b>Resolution Type:</b> {ticket['resolution_type']}\n"
+        if ticket.get("resolved_at"):
+            text_blob += f"<b>Resolved at:</b> {ticket['resolved_at']}\n"
+        if ticket.get("resolution_notes"):
+            text_blob += f"<b>Notes:</b> {ticket['resolution_notes']}\n"
+        return text_blob
+
     text_blob = (
         f"{emoji} <b>Status:</b> {ticket.get('status', 'Unknown')}\n"
         f"<b>Category:</b> {ticket.get('category', 'N/A')}\n"
         f"<b>Vehicle:</b> {ticket.get('vehicle', 'N/A')}\n"
         f"<b>Title:</b> {ticket.get('title', 'N/A')}\n"
         f"<b>Description:</b> {ticket.get('description', 'N/A')}\n"
-        f"<b>Created:</b> {ticket.get('created_at', 'N/A')}\n"
+        f"<b>Created at:</b> {ticket.get('created_at', 'N/A')}\n"
     )
     
     # Updated text layout extraction targeting unified property key
     if ticket.get("ai_suggestion"):
         text_blob += f"\n<b>AI SOP Solution Plan:</b>\n<i>{ticket['ai_suggestion']}</i>\n"
         
+    comments = ticket.get("comments", [])
+    if comments:
+        text_blob += "\n<b>Comments / Updates:</b>\n"
+        for comment in comments:
+            text_blob += f"<b>{comment['author']}</b> ({comment['created_at']}): <i>{comment['body']}</i>\n\n"
+            
+    if ticket.get("resolution_type") or ticket.get("resolution_notes"):
+        text_blob += "\n<b>Resolution Details:</b>\n"
+        if ticket.get("resolution_type"):
+            text_blob += f"<b>Resolution Type:</b> {ticket['resolution_type']}\n"
+        if ticket.get("resolved_at"):
+            text_blob += f"<b>Resolved at:</b> {ticket['resolved_at']}\n"
+        if ticket.get("resolution_notes"):
+            text_blob += f"<b>Notes:</b> {ticket['resolution_notes']}\n"
+
     return text_blob
 
 
-# AI Chat Handler (Only triggers if NOT in a ticket-creation state)
+# Fallback Handler (Only triggers if NOT in a ticket-creation state)
 @router.message(StateFilter(None), F.text, ~F.text.in_(["✏️ Report Issue", "🔍 Check Status"]))
 async def handle_chat(message: Message, state: FSMContext):
     if message.text.startswith("/"):
         return
 
-    await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
-    ai_answer = await get_ai_response(message.text)
-    await message.answer(ai_answer)
+    await message.answer("I didn't quite get that. Let's create a new issue report instead.")
+    await start_creation(message, state)

@@ -225,6 +225,19 @@ function App() {
     fetchReferenceData();
   }, []);
 
+  // Sync current user with role whenever staffList or role changes
+  useEffect(() => {
+    if (staffList.length > 0) {
+      const currentUser = staffList.find(s => s.id === currentUserId);
+      if (!currentUser || currentUser.role !== role.toUpperCase()) {
+        const correctRoleStaff = staffList.filter(s => s.role === role.toUpperCase());
+        if (correctRoleStaff.length > 0) {
+          setCurrentUserId(correctRoleStaff[0].id);
+        }
+      }
+    }
+  }, [staffList, role, currentUserId]);
+
   useEffect(() => {
     const interval = setInterval(async () => {
       try {
@@ -237,7 +250,7 @@ function App() {
           );
           if (newTickets.length > 0) {
             const msg = newTickets.length === 1
-              ? `New ticket created!\nID: ${newTickets[0].id}\nTitle: ${newTickets[0].title || 'N/A'}`
+              ? `New ticket created!\nTitle: ${newTickets[0].title || 'N/A'}`
               : `${newTickets.length} new tickets created!`;
             alert(msg);
             if (role.toUpperCase() === 'MANAGER') {
@@ -250,7 +263,7 @@ function App() {
           );
           if (newlyAssigned.length > 0) {
             const msg = newlyAssigned.length === 1
-              ? `You have been assigned to Ticket #${newlyAssigned[0].id} (${newlyAssigned[0].title || 'Untitled'})`
+              ? `You have been assigned to Ticket "${newlyAssigned[0].title || 'Untitled'}"`
               : `You have been assigned to ${newlyAssigned.length} new tickets!`;
             alert(`${msg}`);
           }

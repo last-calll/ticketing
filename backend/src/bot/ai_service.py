@@ -5,16 +5,12 @@ from typing import Dict, Any
 from pydantic import BaseModel, Field
 from src.bot.rag_service import RAGService
 
-# Import the templates from your prompts file
-from src.bot.prompts import ISSUE_CLASSIFICATION_PROMPT, ISSUE_RAG_SOLUTION_PROMPT, DIRECT_RESPONSE_PROMPT
-
-# Enforces the schema directly matching your backend database column name
-class TicketAnalysis(BaseModel):
-    ticket_category_id: int = Field(description="The matching database ID for the category")
-    priority_level_id: int = Field(description="The matching database ID for the priority level")
-    title: str = Field(description="A short summary title between 5 to 10 words")
-    description: str = Field(description="A clear, professional summary of the issue translated to English if necessary")
-    ai_suggestion: str = Field(description="Step-by-step instructions derived ONLY from the provided company SOP context guidelines to assist the driver immediately")
+# Import the templates and schemas from your prompts file
+from src.bot.prompts import (
+    ISSUE_CLASSIFICATION_PROMPT, 
+    ISSUE_RAG_SOLUTION_PROMPT,
+    TicketAnalysis
+)
 
 
 class AIService:
@@ -39,6 +35,7 @@ class AIService:
             model=self.classify_model,
             messages=[{"role": "user", "content": classification_prompt}],
             api_key=os.getenv("LLM_API_KEY"),
+            response_format=TicketAnalysis,
         )
 
         classification_content = classification_response.choices[0].message.content
@@ -80,15 +77,3 @@ class AIService:
 
         print(f"[AI] Structured response with RAG: {result}")
         return result
-
-
-async def get_ai_response(text: str) -> str:
-    model = os.getenv("LLM_RAG_GENERATION_MODEL", os.getenv("LLM_MODEL_NAME", "mistral/mistral-large"))
-    prompt = DIRECT_RESPONSE_PROMPT.format(text=text)
-
-    response = await acompletion(
-        model=model,
-        messages=[{"role": "user", "content": prompt}],
-        api_key=os.getenv("LLM_API_KEY")
-    )
-    return response.choices[0].message.content.strip()
