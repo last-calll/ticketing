@@ -609,23 +609,6 @@ function App() {
             {role.toUpperCase() === 'MANAGER' && (
               <button onClick={() => handleDelete(t.id)} className="btn-delete" style={{ marginLeft: '5px' }}>Delete</button>
             )}
-            {role !== 'MANAGER' && t.operator && t.operator.id === 1 && (
-              <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none' }}>Drop Ticket</button>
-            )}
-            {role === 'MANAGER' && t.operator && (
-              <button onClick={() => handleDropOperator(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#ef4444', color: 'white', border: 'none' }}>Remove Operator</button>
-            )}
-
-            <button onClick={() => openEditModal(t)} className="btn-status" style={{ marginLeft: '10px' }}>Edit</button>
-
-            {currentStatus !== 'CLOSED' && currentStatus !== 'RESOLVED' && (
-              <button onClick={() => openResolveModal(t)} className="btn-status" style={{ marginLeft: '5px', background: '#10b981', color: 'white', border: 'none' }}>Resolve</button>
-            )}
-            {currentStatus === 'RESOLVED' && (
-              <button onClick={() => handleReopenTicket(t.id)} className="btn-status" style={{ marginLeft: '5px', background: '#f5a623', color: 'white', border: 'none' }}>Unresolve</button>
-            )}
-
-            <button onClick={() => handleDelete(t.id)} className="btn-delete" style={{ marginLeft: '5px' }}>Delete</button>
           </div>
         </div>
         <p className="ticket-meta"><strong>Vehicle:</strong> {t.vehicle?.license_plate || 'Unknown'} | <strong>Priority:</strong> {t.priority?.label} {role.toUpperCase() === 'MANAGER' && t.operator && ` | Operator: ${t.operator.full_name}`}</p>
