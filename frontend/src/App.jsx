@@ -225,6 +225,19 @@ function App() {
     fetchReferenceData();
   }, []);
 
+  // Sync current user with role whenever staffList or role changes
+  useEffect(() => {
+    if (staffList.length > 0) {
+      const currentUser = staffList.find(s => s.id === currentUserId);
+      if (!currentUser || currentUser.role !== role.toUpperCase()) {
+        const correctRoleStaff = staffList.filter(s => s.role === role.toUpperCase());
+        if (correctRoleStaff.length > 0) {
+          setCurrentUserId(correctRoleStaff[0].id);
+        }
+      }
+    }
+  }, [staffList, role, currentUserId]);
+
   useEffect(() => {
     const interval = setInterval(async () => {
       try {
