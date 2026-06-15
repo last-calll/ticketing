@@ -260,13 +260,15 @@ INSERT INTO vault.staff_pii (staff_id, username, hashed_password, full_name) VAL
 ON CONFLICT (staff_id) DO UPDATE SET username = EXCLUDED.username, hashed_password = EXCLUDED.hashed_password, full_name = EXCLUDED.full_name, updated_at = NOW();
 
 INSERT INTO ticketing.drivers (id, telegram_chat_id) OVERRIDING SYSTEM VALUE VALUES
-(1, '55001122'),
-(2, '66112233')
+(1, '1234567890'),
+(2, '0987654321'),
+(3, '1122334455')
 ON CONFLICT (id) DO UPDATE SET telegram_chat_id = EXCLUDED.telegram_chat_id, updated_at = NOW();
 
 INSERT INTO vault.drivers_pii (driver_id, full_name, phone_number) VALUES
 (1, 'John Doe', '+441234567'),
-(2, 'Jonas Jonaitis', '+37012345678')
+(2, 'Jonas Jonaitis', '+37012345678'),
+(3, 'Ivan Ivanenko', '+380123456789')
 ON CONFLICT (driver_id) DO UPDATE SET full_name = EXCLUDED.full_name, phone_number = EXCLUDED.phone_number, updated_at = NOW();
 
 INSERT INTO ticketing.tickets (id, vehicle_id, driver_id, operator_id, ticket_category_id, priority_level_id, status_id, original_message_lang_id, title, description, original_message) OVERRIDING SYSTEM VALUE VALUES

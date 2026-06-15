@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from src.database import SessionLocal
 from src.models import (
     Driver,
+    DriverPII,
     Vehicle,
     Ticket,
     TicketHistory,
@@ -30,6 +31,14 @@ def get_or_create_driver(chat_id: str, db: Session) -> Driver:
 
     driver = Driver(telegram_chat_id=chat_id)
     db.add(driver)
+    db.flush()
+
+    pii = DriverPII(
+        driver_id=driver.id,
+        full_name=f"Driver #{driver.id}",
+        phone_number=""
+    )
+    db.add(pii)
     db.commit()
     db.refresh(driver)
     return driver
@@ -356,3 +365,10 @@ def get_ticket_details(ticket_id: int, telegram_chat_id: str) -> Optional[dict]:
             "priority": ticket.priority_level.code if ticket.priority_level else "N/A",
             "ai_suggestion": getattr(ticket, "ai_suggestion", None),  # Direct attribute lookup mapping
         }
+
+
+def get_driver_name_or_create(telegram_chat_id: str) -> str:
+    """Get the driver's name, or register them dynamically if they don't exist"""
+    with SessionLocal() as db:
+        driver = get_or_create_driver(telegram_chat_id, db)
+        return driver.full_name or f"Driver #{driver.id}"

@@ -17,6 +17,7 @@ from src.bot.db_utils import (
     get_ticket_details,
     get_ai_lookup_data,
     add_ticket_attachments,
+    get_driver_name_or_create,
 )
 from src.s3_utils import upload_file_to_s3
 
@@ -78,10 +79,13 @@ class TicketForm(StatesGroup):
 async def cmd_start(message: Message, state: FSMContext):
     await state.clear()
     keyboard = build_main_menu()
+    driver_name = await asyncio.to_thread(get_driver_name_or_create, str(message.chat.id))
     await message.answer(
-        "Hello! I'm your Logistics Assistant.\n\n"
+        f"Hello, {driver_name}! I'm your Logistics Assistant.\n\n"
+        f"Please note that this is just a demo, and your name is <b>{driver_name}</b>.\n\n"
         "Click the button below to report an issue or check its status.",
         reply_markup=keyboard,
+        parse_mode="HTML",
     )
 
 
