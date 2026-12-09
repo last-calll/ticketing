@@ -2,7 +2,8 @@ services:
   db:
     image: pgvector/pgvector:pg16
     profiles: ["db"]
-    restart: always
+    restart: unless-stopped
+    mem_limit: 512m
     environment:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
@@ -15,22 +16,26 @@ services:
     networks:
       - app-network
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}" ]
-      interval: 5s
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
       timeout: 5s
       retries: 5
+
   backend:
+    image: ticketing-backend:prod
     build:
       context: ./backend
       dockerfile: Dockerfile
-      target: dev
+      target: prod
+    restart: unless-stopped
+    mem_limit: 1g
     environment:
       - DATABASE_URL=${DATABASE_URL}
       - AWS_S3_ENDPOINT_URL=${AWS_S3_ENDPOINT_URL}
       - AWS_S3_BUCKET=${AWS_S3_BUCKET}
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - AWS_REGION=${AWS_REGION}  # not needed for rustfs but needed for boto3
+      - AWS_REGION=${AWS_REGION}
       - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
       - LLM_MODEL_NAME=${LLM_MODEL_NAME}
       - LLM_RAG_GENERATION_MODEL=${LLM_RAG_GENERATION_MODEL}
@@ -40,11 +45,6 @@ services:
       - GLADIA_TRANSCRIPTION_LANGUAGES=${GLADIA_TRANSCRIPTION_LANGUAGES}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
-    volumes:
-      # Bind mount the source code for hot-reloading
-      - ./backend:/app
-      # Anonymous volume to prevent local .venv from overriding container's .venv
-      - /app/.venv
     networks:
       - app-network
     depends_on:
@@ -52,17 +52,20 @@ services:
         condition: service_healthy
 
   bot:
+    image: ticketing-backend:prod
     build:
       context: ./backend
       dockerfile: Dockerfile
-      target: dev
+      target: prod
+    restart: unless-stopped
+    mem_limit: 1g
     environment:
       - DATABASE_URL=${DATABASE_URL}
       - AWS_S3_ENDPOINT_URL=${AWS_S3_ENDPOINT_URL}
       - AWS_S3_BUCKET=${AWS_S3_BUCKET}
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - AWS_REGION=${AWS_REGION}  # not needed for rustfs but needed for boto3
+      - AWS_REGION=${AWS_REGION}
       - TELEGRAM_TOKEN=${TELEGRAM_TOKEN}
       - LLM_MODEL_NAME=${LLM_MODEL_NAME}
       - LLM_RAG_GENERATION_MODEL=${LLM_RAG_GENERATION_MODEL}
@@ -70,20 +73,18 @@ services:
       - LLM_API_KEY=${LLM_API_KEY}
       - GLADIA_API_KEY=${GLADIA_API_KEY}
       - GLADIA_TRANSCRIPTION_LANGUAGES=${GLADIA_TRANSCRIPTION_LANGUAGES}
-    volumes:
-      - ./backend:/app
-      - /app/.venv
     networks:
       - app-network
     depends_on:
       db:
         condition: service_healthy
-    command: ["uv", "run", "python", "-m", "src.bot.main_bot"]
-    restart: always
+    command: ["python", "-m", "src.bot.main_bot"]
 
   pgadmin:
     image: dpage/pgadmin4
-    profiles: ["db"]
+    profiles: ["tools"]
+    restart: unless-stopped
+    mem_limit: 512m
     environment:
       PGADMIN_DEFAULT_EMAIL: admin@admin.com
       PGADMIN_DEFAULT_PASSWORD: admin
@@ -100,35 +101,32 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      target: prod
+      args:
+        VITE_API_URL: ${VITE_API_URL:-}
+    restart: unless-stopped
+    mem_limit: 128m
     ports:
-      - "${FRONTEND_PORT:-5173}:5173"
-    volumes:
-      # Bind mount the source code for hot-reloading
-      - ./frontend:/app
-      # Anonymous volume so local node_modules don't overwrite the container's
-      - /app/node_modules
-    environment:
-      - VITE_API_URL=${VITE_API_URL:-}
-    stdin_open: true # Keeps the interactive shell open
-    tty: true        # Enables TTY for better logging
+      - "${FRONTEND_PORT:-5173}:80"
     networks:
       - app-network
-  
+
   s3:
     image: rustfs/rustfs:1.0.0-beta.1
     profiles: ["storage"]
+    restart: unless-stopped
+    mem_limit: 512m
     ports:
       - "${S3_API_PORT:-9000}:9000"
       - "${S3_CONSOLE_PORT:-9001}:9001"
     volumes:
       - s3_data:/data
     environment:
-      - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY}  # UI Dashboard username
-      - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY}  # UI Dashboard password
-      - RUSTFS_CONSOLE_ENABLE=true
+      - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY}
+      - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY}
+      - RUSTFS_CONSOLE_ENABLE=false
     networks:
       - app-network
-
 
 networks:
   app-network:
